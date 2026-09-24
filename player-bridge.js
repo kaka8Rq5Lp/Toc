@@ -745,11 +745,12 @@
     try { webAdd({ kind: 'web', ref: { title: ref.title, uploader: ref.uploader, thumbnail: ref.thumbnail, url: ref.url, original_url: ref.original_url, source: ref.source, duration: ref.duration || 0 } }); } catch (e) {}
     try { if (typeof renderLibPanel === 'function') renderLibPanel(); } catch (e) {}
     try { if (sheet && sheet.style.display === 'block') renderSheet(); } catch (e) {}
-    var isArchive = /archive\.org/i.test(ref.url || '');
     var isDeezer = /dzcdn\.net/i.test(ref.url || '');
+    var isDirect = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i.test(ref.url || '');
     renderSheet();
     openNowPlayingView();
-    if (isArchive && ref.url) {
+    if (isDirect && ref.url && !isDeezer) {
+      /* URL de áudio direta licenciada (Archive/Jamendo/iTunes): toca sem resolver */
       lastDemoId = 0;
       if (myGen !== playGen) return;
       assignSrc(ref.url, wkey);
