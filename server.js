@@ -96,6 +96,14 @@ function ytIdFromUrl(u) {
 const IT_CLIENTS = [
   { name: 'ANDROID_VR', ver: '1.60.19', ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; VR)', extra: { androidSdkVersion: 30 } },
   { name: 'IOS', ver: '19.09.3', ua: 'com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU OS 17_5 like Mac OS X)', extra: { deviceMake: 'Apple', deviceModel: 'iPhone14,3', osName: 'iOS', osVersion: '17.5.1' } },
+  { name: 'TVHTML5', ver: '7.20250312.18.00', ua: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version', extra: {} },
+  { name: 'MWEB', ver: '2.20250918.00.00', ua: 'Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1', extra: {} },
+];
+/* hosts alternativos do Innertube — www.youtube.com pode bloquear /player no datacenter */
+const IT_HOSTS = [
+  'https://www.youtube.com/youtubei/v1/player',
+  'https://youtubei.googleapis.com/youtubei/v1/player',
+  'https://www.youtube-nocookie.com/youtubei/v1/player',
 ];
 /* cache: videoId → stream_url (URL googlevideo vive ~6h) */
 const ytStreamCache = new Map();
@@ -110,25 +118,32 @@ function pickAudioUrl(j) {
   const muxed = (j.streamingData.formats || []).filter((f) => f.url && /audio|mp4/.test(f.mimeType || ''));
   return muxed.length ? muxed[0].url : '';
 }
-async function innertubeTryClient(c, videoId) {
+async function innertubeTryClient(host, c, videoId) {
   const body = JSON.stringify({
     context: { client: Object.assign({ clientName: c.name, clientVersion: c.ver, hl: 'en', gl: 'US' }, c.extra) },
     videoId, contentCheckOk: true, racyCheckOk: true,
   });
-  const r = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-Goog-Api-Format-Version': '2', Origin: 'https://www.youtube.com' },
-    body, signal: AbortSignal.timeout(5000),
-  });
-  if (!r.ok) return '';
-  return pickAudioUrl(await r.json());
+  try {
+    const r = await fetch(host + '?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-Goog-Api-Format-Version': '2', Origin: 'https://www.youtube.com' },
+      body, signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) { console.error('[innertube]', c.name, host, r.status); return ''; }
+    const j = await r.json();
+    const url = pickAudioUrl(j);
+    if (!url) console.error('[innertube]', c.name, 'sem url', j.playabilityStatus && j.playabilityStatus.status);
+    return url;
+  } catch (e) { console.error('[innertube]', c.name, e.message); return ''; }
 }
 async function innertubeStream(videoId) {
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
   const hit = ytStreamCache.get(videoId);
   if (hit) return hit;
-  /* dispara todos os clients em paralelo — 1º URL válida ganha (~5s, não 15s sequenciais) */
-  const results = await Promise.allSettled(IT_CLIENTS.map((c) => innertubeTryClient(c, videoId)));
+  /* host+client em paralelo — 1º URL válida ganha */
+  const jobs = [];
+  for (const host of IT_HOSTS) for (const c of IT_CLIENTS) jobs.push(innertubeTryClient(host, c, videoId));
+  const results = await Promise.allSettled(jobs);
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) {
       ytStreamCache.set(videoId, r.value);
