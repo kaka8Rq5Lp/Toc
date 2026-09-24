@@ -96,45 +96,52 @@ function ytIdFromUrl(u) {
 const IT_CLIENTS = [
   { name: 'ANDROID_VR', ver: '1.60.19', ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; VR)', extra: { androidSdkVersion: 30 } },
   { name: 'IOS', ver: '19.09.3', ua: 'com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU OS 17_5 like Mac OS X)', extra: { deviceMake: 'Apple', deviceModel: 'iPhone14,3', osName: 'iOS', osVersion: '17.5.1' } },
-  { name: 'TVHTML5', ver: '7.20250312.18.00', ua: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version', extra: {} },
 ];
+/* cache: videoId → stream_url (URL googlevideo vive ~6h) */
+const ytStreamCache = new Map();
+function pickAudioUrl(j) {
+  if (!j || !j.streamingData) return '';
+  const audios = (j.streamingData.adaptiveFormats || []).filter((f) => /^audio\//.test(f.mimeType || '') && f.url);
+  if (audios.length) {
+    const mp4 = audios.filter((f) => (f.mimeType || '').includes('mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+    const p = mp4[0] || audios.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    if (p && p.url) return p.url;
+  }
+  const muxed = (j.streamingData.formats || []).filter((f) => f.url && /audio|mp4/.test(f.mimeType || ''));
+  return muxed.length ? muxed[0].url : '';
+}
+async function innertubeTryClient(c, videoId) {
+  const body = JSON.stringify({
+    context: { client: Object.assign({ clientName: c.name, clientVersion: c.ver, hl: 'en', gl: 'US' }, c.extra) },
+    videoId, contentCheckOk: true, racyCheckOk: true,
+  });
+  const r = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-Goog-Api-Format-Version': '2', Origin: 'https://www.youtube.com' },
+    body, signal: AbortSignal.timeout(5000),
+  });
+  if (!r.ok) return '';
+  return pickAudioUrl(await r.json());
+}
 async function innertubeStream(videoId) {
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
-  for (const c of IT_CLIENTS) {
-    try {
-      const body = JSON.stringify({
-        context: { client: Object.assign({ clientName: c.name, clientVersion: c.ver, hl: 'en', gl: 'US' }, c.extra) },
-        videoId, contentCheckOk: true, racyCheckOk: true,
-      });
-      const r = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-Goog-Api-Format-Version': '2', Origin: 'https://www.youtube.com' },
-        body, signal: AbortSignal.timeout(7000),
-      });
-      if (!r.ok) continue;
-      const j = await r.json();
-      if (!j || !j.streamingData) continue;
-      const audios = (j.streamingData.adaptiveFormats || []).filter((f) => /^audio\//.test(f.mimeType || '') && f.url);
-      if (audios.length) {
-        const mp4 = audios.filter((f) => (f.mimeType || '').includes('mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-        const pick = mp4[0] || audios.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-        if (pick && pick.url) return pick.url;
-      }
-      const muxed = (j.streamingData.formats || []).filter((f) => f.url && /audio|mp4/.test(f.mimeType || ''));
-      if (muxed.length) return muxed[0].url;
-    } catch (e) { console.error('[innertube:' + c.name + ']', e.message); }
+  const hit = ytStreamCache.get(videoId);
+  if (hit) return hit;
+  /* dispara todos os clients em paralelo — 1º URL válida ganha (~5s, não 15s sequenciais) */
+  const results = await Promise.allSettled(IT_CLIENTS.map((c) => innertubeTryClient(c, videoId)));
+  for (const r of results) {
+    if (r.status === 'fulfilled' && r.value) {
+      ytStreamCache.set(videoId, r.value);
+      if (ytStreamCache.size > 200) ytStreamCache.delete(ytStreamCache.keys().next().value);
+      return r.value;
+    }
   }
   return '';
 }
-/* cadeia de resolução: innertube multi-client → (yt-dlp só se local) → invidious curto */
+/* só innertube — yt-dlp -g está sempre bloqueado no datacenter e só atrasa */
 async function resolveYoutubeStream(videoId) {
   if (!videoId) return '';
-  const it = await innertubeStream(videoId);
-  if (it) return it;
-  /* yt-dlp -g falha sempre no datacenter; só tenta se innertube devolveu vazio depressa */
-  const direct = await ytRun(ytClientArgs(YT_CLIENTS[0]).concat(['-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best', '--no-playlist', '--no-warnings', '-g', 'https://www.youtube.com/watch?v=' + videoId]), 8000);
-  if (direct.ok && direct.lines.length) return direct.lines[0] || '';
-  return '';
+  return await innertubeStream(videoId);
 }
 /* busca Innertube WEB: não extrai player (passa no datacenter onde yt-dlp search leva 403) */
 async function innertubeSearch(q, limit) {
@@ -180,17 +187,17 @@ async function innertubeSearch(q, limit) {
     return out;
   } catch (e) { console.error('[innertube-search]', e.message); return []; }
 }
-/* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada; se o 1º falhar, tenta o seguinte */
+/* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada; max 2 candidatos (budget Render) */
 async function pickYoutubeByDuration(query, expectDur) {
   try {
-    const cands = await innertubeSearch(query, 6);
+    const cands = await innertubeSearch(query, 5);
     if (!cands.length) return '';
     cands.sort((a, b) => {
       const da = a.dur > 0 ? Math.abs(a.dur - expectDur) : 1e9;
       const db = b.dur > 0 ? Math.abs(b.dur - expectDur) : 1e9;
       return da - db;
     });
-    for (const c of cands.slice(0, 3)) {
+    for (const c of cands.slice(0, 2)) {
       const s = await resolveYoutubeStream(c.id);
       if (s) return s;
     }
@@ -471,12 +478,11 @@ async function handleApi(req, res, url, p) {
       if (direct) return ok(direct);
     }
     if (query || original) {
-      /* já tentámos pick (top-3); fallback: 1º hit innertube sem filter de duração */
       if (expectDur > 0) {
         const picked = await pickYoutubeByDuration(query || original, expectDur);
         if (picked) return ok(picked);
       } else {
-        const hits = await innertubeSearch(query || original, 3);
+        const hits = await innertubeSearch(query || original, 2);
         for (const h of hits) {
           const direct = await resolveYoutubeStream(h.id);
           if (direct) return ok(direct);
