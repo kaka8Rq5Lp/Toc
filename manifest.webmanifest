@@ -1,0 +1,12 @@
+{
+  "name": "TOC",
+  "short_name": "TOC",
+  "description": "TOC — música local & offline",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    { "src": "toc_slogan_5.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

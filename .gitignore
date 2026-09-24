@@ -1,0 +1,11 @@
+node_modules/
+npm-debug.log
+bin/yt-dlp
+bin/yt-dlp.exe
+*.bak-*
+*.pending
+*.pre-fix
+LEMBRETE.md
+texto.txt
+arrancar-toca.bat
+.opencode/

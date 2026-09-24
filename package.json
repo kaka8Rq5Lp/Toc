@@ -1,0 +1,13 @@
+{
+  "name": "toc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TOC — player de música local & offline",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

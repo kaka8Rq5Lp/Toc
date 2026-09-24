@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TOC — Música Local & Offline</title>
+  <meta name="description" content="TOC — player de música rápido, com biblioteca local, favoritos, playlists e modo offline.">
+  <meta name="theme-color" content="#0a0a0a">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta property="og:title" content="TOC — Música Local & Offline">
+  <meta property="og:description" content="Biblioteca local, favoritos, playlists e letras sincronizadas.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="toc_slogan_5.png">
+  <link rel="icon" type="image/png" href="toc_slogan_5.png">
+  <link rel="apple-touch-icon" href="toc_slogan_5.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://images.unsplash.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; }
+    html, body { overflow: hidden; }
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #fff; margin: 0; }
+    /* RAIZ FIXA à viewport: a página NUNCA cresce com as letras — scroll só dentro dos painéis */
+    #root { overflow: hidden; }
+    #root > div { height: 100% !important; max-height: 100% !important; min-height: 0 !important; }
+    #root aside { max-height: 100% !important; overflow: hidden !important; }
+    /* sidebar mais larga para o slogan "aqui a tua musica" se ler */
+    #root aside[class*="w-[268px]"] { width: 300px !important; flex: 0 0 300px !important; }
+    #root aside [class*="flex-1"] { min-height: 0; }
+
+    /* --- PLAYER: barra única = #toca-mybar (bridge), SEMPRE visível; esconde a barra React sobreposta --- */
+    #root div[class*="h-[84px]"] { display: none !important; }
+    /* Now Playing / overview: capa + título centrados; SEM player próprio (usa-se a barra geral).
+       NOTA: o [class*="mx-auto"] exclui a barra de procurar (usa o mesmo max-w mas sem mx-auto) */
+    #root div[class*="max-w-[560px]"][class*="mx-auto"] { width: 100% !important; max-width: 640px !important; margin-left: auto !important; margin-right: auto !important; padding-bottom: 48px !important; min-height: calc(100vh - 280px) !important; display: flex !important; flex-direction: column !important; justify-content: center !important; }
+    #root div[class*="max-w-[560px]"][class*="mx-auto"] > div[class*="mb-6"] { width: 100% !important; }
+    #root div[class*="max-w-[560px]"][class*="mx-auto"] > div[class="mt-10"] { display: none !important; }
+    #root div[class*="max-w-[560px]"][class*="mx-auto"] > div[class*="gap-5"] { display: none !important; }
+    /* capa toda à mostra (sem crop): contain em vez de cover */
+    #root div[class*="max-w-[560px]"][class*="mx-auto"] img[class*="object-cover"] { object-fit: contain !important; background: #101010 !important; }
+    /* título muda-se para o cabeçalho via bridge; esconde o h1 grande só nesse caso */
+    #root div[class*="max-w-[560px]"][class*="mx-auto"][data-toc-titlemoved="1"] h1 { display: none !important; }
+    #root div[class*="max-w-[560px]"] > div[class*="relative mx-auto"] { width: min(420px, 78vw) !important; height: min(420px, 78vw) !important; }
+
+    /* --- BRIDGE BAR: full-width docked (desktop em baixo; mobile via --toc-bar-bottom) --- */
+    #toca-mybar {
+      left: 0 !important; right: 0 !important;
+      bottom: var(--toc-bar-bottom, 0) !important;
+      max-width: none !important; margin: 0 !important;
+      border-radius: 0 !important; border-left: none !important; border-right: none !important; border-bottom: none !important;
+      padding: 10px 18px 8px !important;
+    }
+    @media (max-width: 767px) {
+      #toca-mybar { padding: 8px 12px 6px !important; }
+      #mb-vol { display: none !important; }
+      /* nav inferior: sair do flex-row (ficava como painel lateral) e ancorar em baixo */
+      #root nav[class*="md:hidden"] {
+        position: fixed !important;
+        left: 0 !important;
+        right: 0 !important;
+        top: auto !important;
+        bottom: 0 !important;
+        width: auto !important;
+        height: auto !important;
+        z-index: 65 !important;
+        padding-bottom: max(6px, env(safe-area-inset-bottom)) !important;
+      }
+      /* alvos de toque da barra (Apple HIG 44px) */
+      #mb-shuf, #mb-rep { width: 44px !important; height: 44px !important; }
+      #mb-prev, #mb-next { width: 44px !important; height: 44px !important; }
+      #mb-play { width: 48px !important; height: 48px !important; }
+      /* seek: hit area vertical sem mudar o visual de 4px */
+      #mb-seek::before {
+        content: "" !important;
+        position: absolute !important;
+        left: 0 !important;
+        right: 0 !important;
+        top: -12px !important;
+        bottom: -12px !important;
+      }
+      /* iOS: inputs <16px disparam zoom automático (vence a regra [placeholder*] acima) */
+      #root input,
+      #root input[placeholder],
+      #root input[placeholder*="Procurar"] { font-size: 16px !important; }
+      /* header respeita notch / status bar (viewport-fit=cover) */
+      #root header {
+        height: auto !important;
+        min-height: 74px;
+        padding-top: env(safe-area-inset-top, 0px);
+      }
+    }
+    #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
+    #root [class*="pb-24"] { padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important; }
+
+    /* --- CARTÃO EM REPRODUÇÃO (marcado pelo bridge) --- */
+    #root .toc-playing { border-color: rgba(255,90,31,.55) !important; box-shadow: inset 0 0 0 1px rgba(255,90,31,.35) !important; }
+    #root .toc-playing img { filter: brightness(1.05); }
+
+    /* --- SPOTIFY-CLASS BORDER RADIUS: 22px→8px, 16px→8px, 14px→6px --- */
+    #root [class*="rounded-[22px]"] { border-radius: 8px !important; }
+    #root [class*="rounded-[20px]"] { border-radius: 8px !important; }
+    #root [class*="rounded-[18px]"] { border-radius: 6px !important; }
+    #root [class*="rounded-[16px]"] { border-radius: 6px !important; }
+    #root [class*="rounded-[14px]"] { border-radius: 6px !important; }
+    #root [class*="rounded-[32px]"] { border-radius: 12px !important; }
+
+    /* --- SHADOWS: remove neon glow, use subtle Spotify-like elevation --- */
+    #root [class*="shadow-[0_0_18px"] { box-shadow: 0 2px 8px rgba(0,0,0,.3) !important; }
+    #root [class*="shadow-[0_0_32px"] { box-shadow: 0 4px 16px rgba(0,0,0,.4) !important; }
+    #root [class*="shadow-[0_0_24px"] { box-shadow: 0 4px 12px rgba(0,0,0,.35) !important; }
+    #root [class*="shadow-[0_0_22px"] { box-shadow: 0 4px 12px rgba(0,0,0,.35) !important; }
+    #root [class*="shadow-[0_0_28px"] { box-shadow: 0 4px 12px rgba(0,0,0,.35) !important; }
+    #root [class*="shadow-[0_20px_60px"] { box-shadow: 0 8px 30px rgba(0,0,0,.6) !important; }
+    #root [class*="shadow-[0_8px_24px"] { box-shadow: 0 4px 12px rgba(0,0,0,.4) !important; }
+    #root [class*="shadow-lg"] { box-shadow: 0 4px 12px rgba(0,0,0,.4) !important; }
+
+    /* --- TRANSITIONS: smooth page/view changes --- */
+    #root [class*="flex flex-1 overflow-hidden"] > div { transition: opacity .2s ease; }
+    #root [class*="overflow-y-auto"] { scroll-behavior: smooth; }
+    #root button { transition: all .15s ease; }
+    #root [class*="cursor-pointer"]:hover { transition: all .15s ease; }
+
+    /* --- SEARCH BAR: Spotify-style (16px só no mobile p/ iOS; desktop 14px) --- */
+    @media (min-width: 768px) {
+      #root input[placeholder*="Procurar"] { font-size: 14px !important; }
+    }
+    #root input[placeholder*="Procurar"]::placeholder { color: #666 !important; }
+    #root [class*="focus-within:border-"][class*="focus-within:shadow-"] {
+      transition: border-color .2s ease, box-shadow .2s ease !important;
+    }
+
+    /* --- CARDS: subtle hover like Spotify --- */
+    #root [class*="hover:border-[#ff5a1f]"]:hover { border-color: rgba(255,255,255,.12) !important; }
+    #root [class*="hover:bg-[#1a1a1a]"]:hover { background-color: #1a1a1a !important; }
+    #root [class*="hover:border-[#2a2a2a]"]:hover { border-color: #333 !important; }
+
+    /* --- PLAY BUTTON on cards: Spotify green-style (show on hover) --- */
+    #root [class*="opacity-0 group-hover:opacity-100"] {
+      opacity: 0 !important;
+      transition: opacity .2s ease, transform .2s ease !important;
+    }
+    #root [class*="group"]:hover [class*="opacity-0 group-hover:opacity-100"] {
+      opacity: 1 !important;
+    }
+
+    /* --- TOCAR TUDO / CRIAR buttons: subtle, not neon --- */
+    #root [class*="bg-[#ff5a1f]"][class*="rounded-full"][class*="px-6"][class*="py-2"] {
+      box-shadow: none !important;
+    }
+    #root [class*="bg-[#ff5a1f]"][class*="rounded-full"]:hover {
+      filter: brightness(1.1);
+    }
+
+    /* --- NOW PLAYING PLAY BUTTON: keep it visible but less aggressive --- */
+    #root [class*="w-[72px]"] {
+      box-shadow: 0 4px 16px rgba(255,90,31,.35) !important;
+    }
+    #root [class*="w-[72px]"]:hover {
+      box-shadow: 0 4px 20px rgba(255,90,31,.5) !important;
+    }
+
+    /* --- MOBILE NAV: better touch targets --- */
+    #root nav[class*="md:hidden"] button { min-height: 44px; min-width: 44px; padding: 8px 12px !important; }
+    #root nav[class*="md:hidden"] span[class*="text-[10px]"] { font-size: 11px !important; font-weight: 600 !important; }
+
+    /* --- BADGES: Spotify-style small pill --- */
+    #root [class*="min-w-[22px]"][class*="h-[22px]"] { font-size: 11px !important; font-weight: 700 !important; }
+
+    /* --- SECTION TITLES: match Spotify weight --- */
+    #root h1 { letter-spacing: -0.02em !important; }
+    #root h2 { letter-spacing: -0.01em !important; }
+
+    /* --- SCROLLBAR: thinner like Spotify --- */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #555; }
+
+    /* --- BOOT SCREEN --- */
+    #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #0a0a0a; z-index: 100; transition: opacity .4s; }
+    #boot.hide { opacity: 0; pointer-events: none; }
+    #boot .logo { width: min(280px, 70vw); height: auto; max-height: 160px; border-radius: 12px; object-fit: contain; background: transparent; animation: pulse 1.2s ease-in-out infinite, neon 1.8s ease-in-out infinite alternate; }
+    @keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+    @keyframes neon {
+      0% { filter: drop-shadow(0 0 3px rgba(255,90,31,.9)) drop-shadow(0 0 10px rgba(255,90,31,.55)) drop-shadow(0 0 22px rgba(255,140,31,.35)); }
+      100% { filter: drop-shadow(0 0 5px rgba(255,90,31,1)) drop-shadow(0 0 16px rgba(255,90,31,.75)) drop-shadow(0 0 32px rgba(255,140,31,.5)); }
+    }
+    /* neon fixo no banner da sidebar (injetado pelo bridge) */
+    img[data-toc-logo] { animation: neon 1.8s ease-in-out infinite alternate; border-radius: 8px; }
+
+    /* --- SKELETON LOADING: subtle shimmer --- */
+    @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+    .toc-skeleton { background: linear-gradient(90deg, #161616 25%, #1e1e1e 50%, #161616 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div id="boot" aria-hidden="true"><img class="logo" src="toc_slogan_5.png" alt="TOC"></div>
+  <div id="root"></div>
+  <noscript><div style="padding:40px;text-align:center;font-family:sans-serif">O TOC precisa de JavaScript ativo para funcionar.</div></noscript>
+  <script>
+    /* limpa resíduo das faixas demo/fictícias (antes do React arrancar) */
+    try { localStorage.removeItem('toc.hist'); } catch (e) {}
+  </script>
+  <script src="bundle.js?v=22" defer></script>
+  <script src="links.js?v=6" defer></script>
+  <script src="player-bridge.js?v=98" defer></script>
+  <script>
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var b = document.getElementById('boot');
+        if (b) b.classList.add('hide');
+      }, 400);
+      // App offline: cache da estrutura (o áudio local fica em IndexedDB)
+      if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+        navigator.serviceWorker.register('sw.js').then(function (reg) {
+          if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }).catch(function(){});
+        // Limpa caches antigos
+        caches.keys().then(function (ks) { ks.forEach(function (k) { if (k.indexOf('toc-v') !== 0) caches.delete(k); }); });
+      }
+      // Vigia: se o React não montar em 8s, avisa em vez de aba preta
+      setTimeout(function () {
+        try {
+          var r = document.getElementById('root');
+          if (r && !r.hasChildNodes()) {
+            r.innerHTML = '<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-family:Inter,system-ui,sans-serif;color:#fff;background:#0a0a0a;text-align:center;padding:24px;">' +
+              '<div style="width:64px;height:64px;border-radius:50%;background:#ff5a1f;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:24px;">T</div>' +
+              '<div style="font-weight:800;font-size:18px;">TOC não carregou</div>' +
+              '<div style="font-size:13px;color:#888;max-width:340px;">O servidor pode estar desligado ou a cache presa. Carrega <b>Ctrl+F5</b> ou fecha as abas localhost e abre de novo.</div>' +
+              '<button onclick="location.reload()" style="background:#ff5a1f;border:none;color:#fff;font-weight:800;border-radius:999px;padding:12px 28px;cursor:pointer;">Tentar de novo</button></div>';
+          }
+        } catch (e) {}
+      }, 8000);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,475 @@
+/* TOC — servidor + API real (busca Deezer/Archive, stream YouTube via yt-dlp, proxy áudio). Zero deps. */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const { execFile } = require('child_process');
+
+const ROOT = __dirname;
+const PORT = Number(process.env.PORT) || 3001;
+const YTDLP = path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+
+/* ---------- helpers API (cópia da estrutura toca_web) ---------- */
+function secondsToTime(s) {
+  s = parseInt(s || 0, 10) || 0;
+  return s ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : '--:--';
+}
+function wantsGzip(req) {
+  return !req || !req.headers || !req.headers.range ? /gzip/i.test(String((req && req.headers && req.headers['accept-encoding']) || '')) : false;
+}
+function sendRaw(res, code, buf, type, req, cache) {
+  const useGzip = wantsGzip(req) && buf.length > 1024;
+  const out = useGzip ? zlib.gzipSync(buf) : buf;
+  const headers = {
+    'Content-Type': type || 'text/plain; charset=utf-8',
+    'Content-Length': out.length,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'media=(self)',
+  };
+  if (useGzip) headers['Content-Encoding'] = 'gzip';
+  if (cache) headers['Cache-Control'] = cache;
+  res.writeHead(code, headers);
+  res.end(out);
+}
+function json(res, obj, status, req) {
+  const body = Buffer.from(JSON.stringify(obj));
+  const useGzip = wantsGzip(req) && body.length > 1024;
+  const out = useGzip ? zlib.gzipSync(body) : body;
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': out.length, 'Access-Control-Allow-Origin': '*' };
+  if (useGzip) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(status || 200, headers);
+  res.end(out);
+}
+function ytDlpBin() { try { if (fs.existsSync(YTDLP)) return YTDLP; } catch (e) {} return 'yt-dlp'; }
+function ytResolve(args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(ytDlpBin(), args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+      if (err) { console.error('[yt-dlp]', err.message); return resolve(''); }
+      resolve(String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean)[0] || '');
+    });
+  });
+}
+/* todas as linhas de output (p/ listar durações de vários resultados) */
+function ytResolveLines(args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(ytDlpBin(), args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
+      if (err) { console.error('[yt-dlp]', err.message); return resolve([]); }
+      resolve(String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean));
+    });
+  });
+}
+/* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada (evita versões com intro longa/outro) */
+async function pickYoutubeByDuration(query, expectDur) {
+  const FMT = 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best';
+  try {
+    const rows = await ytResolveLines(['--no-playlist', '--no-warnings', '--geo-bypass', '--print', '%(duration)s|%(id)s', 'ytsearch5:' + query], 60000);
+    const cands = rows.map((r) => {
+      const m = /^([\d.]+|NA)\|([A-Za-z0-9_-]{6,})$/.exec(r);
+      if (!m) return null;
+      return { dur: m[1] === 'NA' ? 0 : parseFloat(m[1]), id: m[2] };
+    }).filter(Boolean);
+    if (!cands.length) return '';
+    cands.sort((a, b) => {
+      const da = a.dur > 0 ? Math.abs(a.dur - expectDur) : 1e9;
+      const db = b.dur > 0 ? Math.abs(b.dur - expectDur) : 1e9;
+      return da - db;
+    });
+    const win = cands[0];
+    const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '--geo-bypass', '-g', 'https://www.youtube.com/watch?v=' + win.id]);
+    if (direct) return direct;
+  } catch (e) { console.error('[yt-pick]', e.message); }
+  return '';
+}
+async function searchDeezer(q, limit) {
+  try {
+    const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=' + (limit || 10), { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (d.data || []).filter((x) => x.preview).map((x) => ({
+      id: 'dz_' + x.id, title: x.title || 'Sem título', uploader: (x.artist || {}).name || 'Desconhecido',
+      duration: x.duration || 0, duration_str: secondsToTime(x.duration),
+      thumbnail: ((x.album || {}).cover_medium || (x.album || {}).cover || ''),
+      url: x.preview, original_url: x.link || x.preview,
+      source: 'deezer_preview', source_label: 'Preview', is_preview: true,
+    }));
+  } catch (e) { console.error('[Deezer]', e.message); return []; }
+}
+/* SÓ música MP3: exclui audiobooks/palestras (faixas 30s–25min; fora disso é falatório) */
+function archLen(f) {
+  const l = parseFloat((f && (f.length || f['playtime'])) || '');
+  return isFinite(l) ? l : 0;
+}
+async function pickArchiveAudio(identifier) {
+  try {
+    const r = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) return null;
+    const files = (await r.json()).files || [];
+    const mp3 = files.filter((f) => /\.mp3$/i.test(f.name || '') && !/\.(part|torrent)$/i.test(f.name || ''));
+    if (!mp3.length) return null;
+    const inRange = mp3.filter((f) => { const l = archLen(f); return !l || (l >= 30 && l <= 1500); });
+    const pool = inRange.length ? inRange : mp3.filter((f) => !archLen(f));
+    if (!pool.length) return null; /* só restam sem duração conhecida? fora — provavelmente falatório longo */
+    pool.sort((a, b) => (parseInt(b.size) || 0) - (parseInt(a.size) || 0));
+    return 'https://archive.org/download/' + encodeURIComponent(identifier) + '/' + encodeURIComponent(pool[0].name);
+  } catch (e) { return null; }
+}
+/* título tem de conter palavra relevante da busca (mata "nga"=albanês, audiobooks c/ hash) */
+function archTitleHit(title, q) {
+  const nrm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const t = ' ' + nrm(title) + ' ';
+  const words = nrm(q).split(' ').filter((w) => w.length >= 4);
+  if (!words.length) return true;
+  return words.some((w) => t.includes(' ' + w));
+}
+/* YouTube: só música (30s–25min; fora disso é podcast/compilação). Traz duração real
+   e o vídeo exato — o play resolve direto sem nova busca (muito mais rápido). */
+async function searchYoutube(q, limit) {
+  try {
+    const n = Math.min(Math.max(limit || 5, 1), 8);
+    const rows = await ytResolveLines(['--no-playlist', '--flat-playlist', '--no-warnings', '--print', '%(title)s|%(uploader)s|%(duration)s|%(id)s', 'ytsearch' + n + ':' + q], 45000);
+    const out = [];
+    for (const r of rows) {
+      const parts = String(r).split('|');
+      if (parts.length < 4) continue;
+      const id = parts.pop().trim();
+      const durS = parts.pop().trim();
+      const up = parts.pop().trim();
+      const title = parts.join('|').trim();
+      if (!/^[A-Za-z0-9_-]{6,}$/.test(id || '')) continue;
+      const dur = durS === 'NA' ? 0 : parseFloat(durS);
+      if (dur && (dur < 30 || dur > 1500)) continue;
+      out.push({
+        id: 'yt_' + id, title: title || 'Sem título', uploader: up || 'YouTube',
+        duration: Math.round(dur) || 0, duration_str: secondsToTime(dur),
+        thumbnail: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg',
+        url: 'https://www.youtube.com/watch?v=' + id, original_url: 'https://www.youtube.com/watch?v=' + id,
+        source: 'youtube', source_label: 'YouTube', is_preview: false,
+      });
+    }
+    return out;
+  } catch (e) { console.error('[YouTube]', e.message); return []; }
+}
+async function searchArchive(q, limit) {
+  try {
+    const clean = String(q || '').replace(/["()[\]{}:^~*?\\]/g, ' ').trim();
+    if (!clean) return [];
+    const p = new URLSearchParams();
+    p.set('q', '(title:(' + clean + ') OR creator:(' + clean + ')) AND mediatype:audio AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*) AND -collection:librivoxaudio AND -collection:audio_bookspoetry AND -collection:audio_books AND -subject:"audiobook" AND -subject:"poetry" AND -subject:"sermon" AND -subject:"lecture" AND -subject:"podcast" AND -subject:"interview"');
+    ['identifier', 'title', 'creator', 'date', 'licenseurl'].forEach((f) => p.append('fl[]', f));
+    p.set('sort[]', 'downloads desc'); p.set('rows', String((limit || 4) * 3)); p.set('page', '1'); p.set('output', 'json');
+    const r = await fetch('https://archive.org/advancedsearch.php?' + p.toString(), { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return [];
+    const docs = ((((await r.json()).response) || {}).docs || []).filter((x) => archTitleHit(x.title || x.identifier || '', clean));
+    const urls = await Promise.all(docs.slice(0, limit || 4).map((x) => pickArchiveAudio(x.identifier || '')));
+    const out = [];
+    docs.slice(0, limit || 4).forEach((x, i) => {
+      if (!x.identifier || !urls[i]) return;
+      let creator = x.creator || 'Internet Archive';
+      if (Array.isArray(creator)) creator = creator.filter(Boolean).join(', ') || 'Internet Archive';
+      out.push({
+        id: 'ia_' + x.identifier, title: x.title || x.identifier, uploader: creator,
+        duration: 0, duration_str: 'Completa',
+        thumbnail: 'https://archive.org/services/img/' + encodeURIComponent(x.identifier),
+        url: urls[i], stream_url: urls[i], original_url: 'https://archive.org/details/' + encodeURIComponent(x.identifier),
+        source: 'internet_archive', source_label: 'Livre', allow_offline: true, is_preview: false,
+      });
+    });
+    return out;
+  } catch (e) { console.error('[Archive]', e.message); return []; }
+}
+
+/* ---------- letras sincronizadas (LRCLIB) ---------- */
+const lyricCache = new Map();
+function parseLrc(lrc) {
+  if (!lrc) return null;
+  const out = [];
+  for (const line of String(lrc).split(/\r?\n/)) {
+    /* uma linha pode ter vários timestamps: [00:12.00][01:03.00]refrão → uma entrada por timestamp */
+    const tags = [...line.matchAll(/\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
+    if (!tags.length) continue;
+    const last = tags[tags.length - 1];
+    const text = line.slice(last.index + last[0].length).trim();
+    if (!text) continue;
+    for (const m of tags) {
+      const t = (+m[1]) * 60 + (+m[2]) + (m[3] ? +('0.' + m[3]) : 0);
+      out.push({ t: Math.round(t * 100) / 100, text });
+    }
+  }
+  out.sort((a, b) => a.t - b.t); /* garante ordem crescente (exigida pelo índice) */
+  if (!out.length) return null;
+  /* iniciador de voz: ignora etiqueta fantasma [00:00.00] no arranque (senão acende aos 0:02) */
+  while (out.length > 1 && out[0].t < 1.0) out.shift();
+  if (out.length && out[0].t < 1.0) out[0] = { t: 1.0, text: out[0].text };
+  return out;
+}
+/* comparação de tamanho: |áudio − letra| em 2–30s = mesma música com intro/outro
+   diferente (típico de vídeos) → desloca tudo Δ (positivo atrasa, negativo adianta).
+   Acima de 30s = outra versão (live/radio/edit) → rejeita, nunca karaoke falso. */
+const USE_AUTO_SHIFT = true;
+function shiftLyrics(lines, letterDur, audioDur) {
+  if (!USE_AUTO_SHIFT || !lines || !letterDur || !audioDur) return { lines, shift: 0 };
+  const delta = Math.round((audioDur - letterDur) * 100) / 100;
+  if (Math.abs(delta) < 2 || Math.abs(delta) > 30) return { lines, shift: 0 };
+  /* Δ negativo (áudio mais curto: intro cortada) → linhas que caem <0s não existem no áudio */
+  const moved = lines
+    .map(l => ({ t: Math.round((l.t + delta) * 100) / 100, text: l.text }))
+    .filter(l => l.t >= 0);
+  if (!moved.length) return { lines, shift: 0 };
+  return { lines: moved, shift: delta };
+}
+/* duração muito diferente = outra versão (live/radio/edit) → letra sincronizada mente sempre */
+function durMismatch(recDur, audioDur) {
+  if (!recDur || !audioDur) return false;
+  return Math.abs(recDur - audioDur) > 30;
+}
+async function fetchLyrics(track, artist, dur) {
+  const key = (track + '|' + artist + '|' + (dur || 0)).toLowerCase();
+  if (lyricCache.has(key)) return lyricCache.get(key);
+  let lines = null;
+  let approx = false;
+  let shift = 0;
+  const UA = { 'User-Agent': 'TOC/1.0 (música local; toc@local)', 'Accept': 'application/json' };
+  const cleanArtist = String(artist || '').replace(/^Ficheiro local$/i, '').replace(/•.*$/i, '').trim();
+  /* limpa etiquetas de YouTube/Deezer que partem a procura: "Título (Official Video) - Lyrics"
+     → o titleSim compara com o nome canónico ("mockingbird official video" vs "mockingbird" = 0.4) */
+  const cleanTag = (s) => String(s || '')
+    .replace(/\((official|official hd|official audio|official video|lyric|lyrics|with lyrics|video|audio|hd|hq|music video)[^)]*\)/gi, ' ')
+    .replace(/\[(official|official hd|official audio|official video|lyric|lyrics|with lyrics|video|audio|hd|hq|music video)[^\]]*\]/gi, ' ')
+    .replace(/^\s*[-–—]+\s+/, '')
+    .replace(/\s+[-–—]+\s*(official|lyric|lyrics|video|audio|hd|hq|remaster\w*|edit|single|radio\s*edit|live)\b[\s\S]*$/i, '')
+    .replace(/\s+/g, ' ').trim();
+  track = cleanTag(track) || String(track || '').trim();
+  try {
+    if (cleanArtist) {
+      /* 1º: versão CANÓNICA (sem duração) — a mais popular/oficial; evita saltar p/ masters
+         vizinhos quando o áudio só tem mais intro/outro que o álbum */
+      let r = await fetch('https://lrclib.net/api/get?' + new URLSearchParams({ track_name: track, artist_name: cleanArtist }), { headers: UA, signal: AbortSignal.timeout(8000) });
+      if (r.ok) {
+        const d = await r.json();
+        lines = parseLrc(d && d.syncedLyrics);
+        if (lines) {
+          const recDur = d.duration || 0;
+          if (durMismatch(recDur, dur)) {
+            /* outra versão — não karaoke falso; plain em baixo se existir */
+            lines = null;
+          } else {
+            const s = shiftLyrics(lines, recDur, dur);
+            lines = s.lines; shift = s.shift;
+          }
+        }
+        if (!lines && d && d.plainLyrics) {
+          const ls = String(d.plainLyrics).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+          if (ls.length) { lines = ls.map((text, i) => ({ t: Math.round(i * 3.5 * 100) / 100, text })); approx = true; }
+        }
+      }
+    }
+    if (!lines || approx) {
+      /* busca: valida Título+Artista — nunca aceita o 1º resultado só por duração */
+      const nrm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+      const titleSim = (a, b) => {
+        const x = nrm(a), y = nrm(b);
+        if (!x || !y) return 0;
+        if (x === y) return 1;
+        if (x.includes(y) || y.includes(x)) return Math.min(x.length, y.length) / Math.max(x.length, y.length);
+        const ws = new Set(x.split(' '));
+        const wb = y.split(' ');
+        if (!wb.length) return 0;
+        let hit = 0;
+        for (const w of wb) if (ws.has(w)) hit++;
+        return hit / wb.length;
+      };
+      const artistSim = (a, b) => {
+        const x = nrm(a), y = nrm(b);
+        if (!x || !y) return 1; /* sem artista pedido/resultado → não bloqueia */
+        if (x === y || x.includes(y) || y.includes(x)) return 1;
+        const xa = new Set(x.split(' '));
+        let hit = 0;
+        for (const w of y.split(' ')) if (xa.has(w)) hit++;
+        return hit / Math.max(1, y.split(' ').length);
+      };
+      const queries = [((track + ' ' + cleanArtist).trim()), track];
+      for (const qq of queries) {
+        if (!qq) continue;
+        const r = await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ q: qq }), { headers: UA, signal: AbortSignal.timeout(8000) });
+        if (!r.ok) continue;
+        const arr = await r.json();
+        if (!Array.isArray(arr) || !arr.length) continue;
+        const want = dur > 0 ? Math.round(dur) : 0;
+        const scored = arr.filter(x => x && (x.syncedLyrics || x.plainLyrics)).map(x => {
+          const ts = titleSim(track, x.trackName || x.name || '');
+          if (ts < 0.55) return null;
+          let as = cleanArtist ? artistSim(cleanArtist, x.artistName || '') : (ts >= 0.85 ? 1 : 0.5);
+          /* artista do filename tipo "01"/"Various"/juízo fraco nunca bloqueia um título bom */
+          as = Math.max(as, 0.35);
+          const durDiff = want ? Math.abs((x.duration || 0) - want) : -1;
+          const durScore = durDiff < 0 ? 18 : Math.min(70, durDiff * 2);
+          const score = (1 - ts) * 45 + (1 - as) * 30 + durScore + (x.syncedLyrics ? 0 : 40);
+          return { x, ts, as, score };
+        }).filter(Boolean)
+          .sort((a, b) => (a.score - b.score) || (b.ts - a.ts) || (b.as - a.as));
+        if (!scored.length) continue;
+        const best = scored[0].x;
+        const sl = parseLrc(best.syncedLyrics);
+        if (sl && !durMismatch(best.duration || 0, dur)) {
+          const s = shiftLyrics(sl, best.duration || 0, dur);
+          lines = s.lines; shift = s.shift; approx = false; break;
+        }
+        /* sync rejeitado por duração: só plain estático (nunca karaoke a preto) */
+        if (!approx && best.plainLyrics) {
+          const ls = String(best.plainLyrics).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+          if (ls.length) { lines = ls.map((text, i) => ({ t: Math.round(i * 3.5 * 100) / 100, text })); approx = true; }
+        }
+      }
+    }
+  } catch (e) { console.error('[lyrics-lrclib]', e.message); }
+  if (!lines && cleanArtist) {
+    /* fallback final: sem timestamps reais => index * 3.5s (pedido), estático no player */
+    try {
+      const r = await fetch('https://api.lyrics.ovh/v1/' + encodeURIComponent(cleanArtist) + '/' + encodeURIComponent(track), { signal: AbortSignal.timeout(10000) });
+      if (r.ok) {
+        const d = await r.json();
+        const ls = String((d && d.lyrics) || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        if (ls.length) { lines = ls.map((text, i) => ({ t: Math.round(i * 3.5 * 100) / 100, text })); approx = true; }
+      }
+    } catch (e) { console.error('[lyrics-ovh]', e.message); }
+  }
+  const out = { lines: lines || null, approx, shift };
+  lyricCache.set(key, out);
+  return out;
+}
+
+async function handleApi(req, res, url, p) {
+  if (p === '/api/search') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) return json(res, { error: 'Query vazia' }, 400);
+    const [archive, youtube, deezer] = await Promise.all([searchArchive(q, 4).catch(() => []), searchYoutube(q, 6).catch(() => []), searchDeezer(q, 10).catch(() => [])]);
+    /* COMPLETAS primeiro (Archive livre + YouTube), previews Deezer (30s) depois */
+    return json(res, { results: [...archive, ...youtube, ...deezer] }, 200, req);
+  }
+  if (p === '/api/lyrics') {
+    const track = (url.searchParams.get('track') || '').trim();
+    const artist = (url.searchParams.get('artist') || '').trim();
+    const dur = Number(url.searchParams.get('dur') || 0);
+    if (!track) return json(res, { error: 'Track vazia' }, 400, req);
+    const out = await fetchLyrics(track, artist, dur);
+    return json(res, out, 200, req);
+  }
+  if (p === '/api/stream') {
+    const original = url.searchParams.get('url') || '';
+    const title = url.searchParams.get('title') || '';
+    const artist = url.searchParams.get('artist') || '';
+    const expectDur = Number(url.searchParams.get('dur') || 0);
+    if (!original && !title) return json(res, { error: 'URL vazio' }, 400);
+    const isYt = /youtube\.com|youtu\.be/i.test(original);
+    const query = (title + ' ' + artist).trim();
+    /* m4a primeiro: toca em todos os browsers (Safari/iOS não tocam webm/opus do bestaudio puro) */
+    const FMT = 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best';
+    if (isYt && original) {
+      const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '--geo-bypass', '-g', original]);
+      if (direct) return json(res, { url: original, stream_url: direct, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+    }
+    if (query || original) {
+      /* com duração esperada: escolhe entre 5 resultados o vídeo com duração mais próxima
+         (evita versões com intro de 10s+, lives e outros uploads) */
+      if (expectDur > 0) {
+        const picked = await pickYoutubeByDuration(query || original, expectDur);
+        if (picked) return json(res, { url: original, stream_url: picked, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+      }
+      const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '--geo-bypass', '-g', 'ytsearch1:' + (query || original)]);
+      if (direct) return json(res, { url: original, stream_url: direct, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+      console.error('[stream] sem resultado YouTube para:', query || original);
+    }
+    return json(res, { url: original, stream_url: original, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+  }
+  if (p === '/api/proxy-audio') {
+    const target = url.searchParams.get('url') || '';
+    if (!target) return json(res, { error: 'URL vazio' }, 400);
+    try {
+      const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', Referer: 'https://www.youtube.com/', Origin: 'https://www.youtube.com' };
+      if (req.headers.range) headers.Range = req.headers.range;
+      const up = await fetch(target, { headers });
+      if (!up.ok && up.status !== 206) return json(res, { error: 'Upstream ' + up.status }, 502);
+      const rh = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' };
+      ['content-type', 'content-length', 'content-range'].forEach((h) => { const v = up.headers.get(h); if (v) rh[h === 'content-type' ? 'Content-Type' : h === 'content-length' ? 'Content-Length' : 'Content-Range'] = v; });
+      res.writeHead(up.status, rh);
+      if (up.body) for await (const chunk of up.body) { if (res.destroyed) break; res.write(chunk); }
+      if (!res.destroyed) res.end();
+    } catch (e) { console.error('[proxy]', e.message); if (!res.headersSent) json(res, { error: String(e) }, 502); else res.destroy(); }
+    return;
+  }
+  return false; // não é API
+}
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+};
+
+const IMMUTABLE = new Set(['bundle.js', 'styles.css', 'links.js', 'player-bridge.js', 'toc_slogan_5.png']);
+
+function send(res, code, body, type, req, cache) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  sendRaw(res, code, buf, type, req, cache);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://x');
+    const p = decodeURIComponent(url.pathname);
+
+    // Healthcheck Render
+    if (p === '/healthz' || p === '/health') return send(res, 200, 'ok', 'text/plain; charset=utf-8');
+
+    // API real (busca/stream/proxy) — estrutura copiada do toca_web
+    if (p.startsWith('/api/')) {
+      try { const handled = await handleApi(req, res, url, p); if (handled !== false) return; }
+      catch (e) { console.error('[api]', e); return json(res, { error: String(e) }, 500); }
+      return json(res, { error: 'Rota API desconhecida' }, 404);
+    }
+
+    // Resolve ficheiro
+    let rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
+    rel = path.normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '');
+    let file = path.join(ROOT, rel);
+
+    fs.stat(file, (err, st) => {
+      if (!err && st.isDirectory()) file = path.join(file, 'index.html');
+      fs.readFile(file, (err2, data) => {
+        if (err2) {
+          // SPA fallback: serve index.html
+          fs.readFile(path.join(ROOT, 'index.html'), (err3, idx) => {
+            if (err3) return send(res, 404, 'not found', 'text/plain; charset=utf-8', req);
+            sendRaw(res, 200, idx, 'text/html; charset=utf-8', req, 'no-cache');
+          });
+          return;
+        }
+        const ext = path.extname(file).toLowerCase();
+        const base = path.basename(file);
+        const cache = base === 'index.html' || ext === '.html'
+          ? 'no-cache'
+          : IMMUTABLE.has(base)
+            ? 'public, max-age=31536000, immutable'
+            : 'public, max-age=3600';
+        sendRaw(res, 200, data, TYPES[ext] || 'application/octet-stream', req, cache);
+      });
+    });
+  } catch (e) {
+    send(res, 500, 'error', 'text/plain; charset=utf-8', req);
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => console.log('TOC a ouvir em :' + PORT));
