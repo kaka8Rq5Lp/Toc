@@ -246,7 +246,7 @@ async function searchJamendo(q, limit) {
   try {
     const p = new URLSearchParams({
       client_id: JAMENDO_ID, format: 'json', limit: String(Math.min(Math.max(limit || 6, 1), 12)),
-      search: String(q || '').trim(), audioformat: 'mp32', include: 'musicinfo',
+      search: String(q || '').trim(), include: 'musicinfo',
     });
     const r = await fetch('https://api.jamendo.com/v3.0/tracks/?' + p.toString(), { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return [];
