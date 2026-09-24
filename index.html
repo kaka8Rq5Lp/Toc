@@ -96,148 +96,201 @@
         padding-top: env(safe-area-inset-top, 0px);
       }
     }
-      /* --- SEARCH BAR NEON TOC (desktop + mobile) --- */
+      /* --- SEARCH BAR NEON TOC: fechada = ícone flutuante laranja; abre pouco ao clicar --- */
       #root header div[class*="max-w-[560px]"] {
         display: flex !important;
         align-items: center !important;
-        gap: 8px !important;
-        width: 100% !important;
-        min-width: 0 !important;
-        background: linear-gradient(180deg, rgba(32,32,32,.96), rgba(17,17,17,.96)) !important;
-        border: 1px solid rgba(255,90,31,.28) !important;
-        border-radius: 999px !important;
-        padding: 6px 6px 6px 16px !important;
+        justify-content: center !important;
+        gap: 0 !important;
+        width: 46px !important;
+        max-width: 46px !important;
+        min-width: 46px !important;
+        height: 46px !important;
+        padding: 0 !important;
+        border: 1px solid rgba(255,255,255,.16) !important;
+        border-radius: 50% !important;
+        background: linear-gradient(135deg, #ff5a1f 0%, #ff7a18 60%, #ff9a2e 100%) !important;
         box-shadow:
-          0 2px 12px rgba(0,0,0,.5),
-          inset 0 1px 0 rgba(255,255,255,.07) !important;
+          0 4px 14px rgba(0,0,0,.45),
+          0 0 18px rgba(255,90,31,.5),
+          0 0 38px rgba(255,90,31,.22),
+          inset 0 1px 0 rgba(255,255,255,.32) !important;
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease !important;
+        cursor: pointer !important;
         position: relative !important;
         overflow: hidden !important;
+        transition: width .32s cubic-bezier(.4,0,.2,1), max-width .32s cubic-bezier(.4,0,.2,1), height .32s ease, padding .32s ease, gap .25s ease, border-radius .32s ease, background .25s ease, box-shadow .25s ease, border-color .25s ease !important;
       }
-      /* filete neon no topo da pill */
       #root header div[class*="max-w-[560px]"]::before {
         content: "" !important;
         position: absolute !important;
         top: 0 !important;
-        left: 14% !important;
-        right: 14% !important;
+        left: 20% !important;
+        right: 20% !important;
         height: 1px !important;
-        background: linear-gradient(90deg, transparent, rgba(255,122,40,.85), transparent) !important;
+        background: linear-gradient(90deg, transparent, rgba(255,255,255,.6), transparent) !important;
         pointer-events: none !important;
+        opacity: .7 !important;
+        transition: opacity .25s ease !important;
       }
-      #root header div[class*="max-w-[560px]"]:focus-within {
-        border-color: rgba(255,90,31,.8) !important;
+      /* ícone lupa fechado: branco centrado */
+      #root header div[class*="max-w-[560px]"] svg {
+        width: 18px !important;
+        height: 18px !important;
+        color: #fff !important;
+        stroke: #fff !important;
+        flex-shrink: 0 !important;
+        filter: drop-shadow(0 1px 3px rgba(0,0,0,.4));
+        transition: all .25s ease !important;
+      }
+      /* input + botões escondidos quando fechado */
+      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+        flex: 0 0 auto !important;
+        width: 0 !important;
+        max-width: 0 !important;
+        min-width: 0 !important;
+        opacity: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: none !important;
+        outline: none !important;
+        background: transparent !important;
+        color: #fff !important;
+        pointer-events: none !important;
+        transition: width .3s ease, opacity .25s ease !important;
+      }
+      #root header div[class*="max-w-[560px]"] button {
+        display: none !important;
+      }
+      /* ABERTA: hover ou focus — expande pouco (320px, não 560px) */
+      #root header div[class*="max-w-[560px]"]:hover,
+      #root header div[class*="max-w-[560px]"]:focus-within,
+      #root header div[class*="max-w-[560px]"]:active {
+        width: 320px !important;
+        max-width: 320px !important;
+        min-width: 0 !important;
+        height: auto !important;
+        min-height: 46px !important;
+        justify-content: flex-start !important;
+        gap: 8px !important;
+        padding: 5px 5px 5px 14px !important;
+        border-radius: 999px !important;
+        border-color: rgba(255,90,31,.6) !important;
+        background: linear-gradient(180deg, rgba(32,32,32,.97), rgba(17,17,17,.97)) !important;
         box-shadow:
           0 2px 16px rgba(0,0,0,.55),
-          0 0 0 3px rgba(255,90,31,.16),
-          0 0 22px rgba(255,90,31,.38),
-          0 0 52px rgba(255,90,31,.16) !important;
-        transform: translateY(-1px);
+          0 0 0 3px rgba(255,90,31,.14),
+          0 0 22px rgba(255,90,31,.35) !important;
+        cursor: text !important;
       }
-      #root header div[class*="max-w-[560px]"] svg {
-        color: #777 !important;
-        stroke: #777 !important;
-        flex-shrink: 0 !important;
-        transition: color .2s ease, stroke .2s ease, filter .2s ease !important;
+      #root header div[class*="max-w-[560px]"]:hover::before,
+      #root header div[class*="max-w-[560px]"]:focus-within::before {
+        left: 12% !important;
+        right: 12% !important;
+        background: linear-gradient(90deg, transparent, rgba(255,122,40,.85), transparent) !important;
+        opacity: 1 !important;
       }
+      #root header div[class*="max-w-[560px]"]:hover svg,
       #root header div[class*="max-w-[560px]"]:focus-within svg {
+        width: 16px !important;
+        height: 16px !important;
         color: #ff7a2b !important;
         stroke: #ff7a2b !important;
         filter: drop-shadow(0 0 6px rgba(255,90,31,.8));
       }
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+      #root header div[class*="max-w-[560px]"]:hover input[placeholder*="Procurar"],
+      #root header div[class*="max-w-[560px]"]:focus-within input[placeholder*="Procurar"] {
         flex: 1 1 auto !important;
-        min-width: 0 !important;
         width: auto !important;
-        background: transparent !important;
-        border: none !important;
-        outline: none !important;
+        max-width: none !important;
+        min-width: 0 !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
         color: #fff !important;
         font-size: 13.5px !important;
         font-weight: 500 !important;
         letter-spacing: .01em !important;
       }
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder {
+      #root header div[class*="max-w-[560px]"]:hover input[placeholder*="Procurar"]::placeholder,
+      #root header div[class*="max-w-[560px]"]:focus-within input[placeholder*="Procurar"]::placeholder {
         color: #6b6b6b !important;
         font-weight: 400 !important;
       }
-      /* botão limpar (✕) */
-      #root header div[class*="max-w-[560px]"] button:not(:last-child) {
-        width: 26px !important;
-        height: 26px !important;
-        min-width: 26px !important;
-        border-radius: 50% !important;
+      /* botão limpar aparece só aberta */
+      #root header div[class*="max-w-[560px]"]:hover button:not(:last-child),
+      #root header div[class*="max-w-[560px]"]:focus-within button:not(:last-child) {
         display: flex !important;
+        width: 24px !important;
+        height: 24px !important;
+        min-width: 24px !important;
+        border-radius: 50% !important;
         align-items: center !important;
         justify-content: center !important;
         background: rgba(255,255,255,.06) !important;
         border: 1px solid rgba(255,255,255,.08) !important;
-        transition: all .2s ease !important;
+        flex-shrink: 0 !important;
       }
-      #root header div[class*="max-w-[560px]"] button:not(:last-child):hover {
-        background: rgba(255,90,31,.2) !important;
-        border-color: rgba(255,90,31,.4) !important;
-      }
-      /* botão PROCURAR — desktop: pill com gradiente neon */
-      #root header div[class*="max-w-[560px]"] button:last-child {
+      /* botão PROCURAR aberto: pill pequena para caber nos 320px */
+      #root header div[class*="max-w-[560px]"]:hover button:last-child,
+      #root header div[class*="max-w-[560px]"]:focus-within button:last-child {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
         flex-shrink: 0 !important;
         border: none !important;
         border-radius: 999px !important;
         background: linear-gradient(135deg, #ff5a1f 0%, #ff7a18 55%, #ff9a2e 100%) !important;
         color: #fff !important;
         font-weight: 800 !important;
-        font-size: 11px !important;
-        letter-spacing: .14em !important;
-        padding: 10px 22px !important;
+        font-size: 10px !important;
+        letter-spacing: .12em !important;
+        padding: 9px 14px !important;
         cursor: pointer !important;
         position: relative !important;
         box-shadow:
-          0 4px 14px rgba(255,90,31,.4),
-          0 0 18px rgba(255,90,31,.35),
+          0 4px 12px rgba(255,90,31,.4),
+          0 0 14px rgba(255,90,31,.35),
           inset 0 1px 0 rgba(255,255,255,.25) !important;
-        transition: filter .2s ease, transform .15s ease, box-shadow .25s ease !important;
+        transition: filter .2s ease !important;
       }
       #root header div[class*="max-w-[560px]"] button:last-child:hover {
         filter: brightness(1.08);
-        box-shadow:
-          0 4px 18px rgba(255,90,31,.5),
-          0 0 26px rgba(255,90,31,.55),
-          0 0 60px rgba(255,90,31,.2),
-          inset 0 1px 0 rgba(255,255,255,.3) !important;
-        transform: translateY(-1px);
-      }
-      #root header div[class*="max-w-[560px]"] button:last-child:active {
-        transform: translateY(0) scale(.97);
       }
       @media (max-width: 767px) {
         #root header div[class*="max-w-[560px]"] {
-          max-width: none !important;
-          padding: 5px 5px 5px 12px !important;
+          width: 44px !important;
+          max-width: 44px !important;
+          min-width: 44px !important;
+          height: 44px !important;
+        }
+        /* mobile aberta: pouca largura para não estragar o style */
+        #root header div[class*="max-w-[560px]"]:hover,
+        #root header div[class*="max-w-[560px]"]:focus-within,
+        #root header div[class*="max-w-[560px]"]:active {
+          width: min(240px, calc(100vw - 170px)) !important;
+          max-width: min(240px, calc(100vw - 170px)) !important;
+          min-height: 44px !important;
+          padding: 4px 4px 4px 12px !important;
           gap: 6px !important;
         }
-        #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+        #root header div[class*="max-w-[560px]"]:hover input[placeholder*="Procurar"],
+        #root header div[class*="max-w-[560px]"]:focus-within input[placeholder*="Procurar"] {
           font-size: 16px !important; /* iOS: evita zoom automático */
         }
-        /* mobile: botão vira círculo neon com lupa */
-        #root header div[class*="max-w-[560px]"] button:last-child {
-          width: 44px !important;
-          height: 44px !important;
-          min-width: 44px !important;
+        #root header div[class*="max-w-[560px]"]:hover button:last-child,
+        #root header div[class*="max-w-[560px]"]:focus-within button:last-child {
+          width: 36px !important;
+          height: 36px !important;
+          min-width: 36px !important;
           padding: 0 !important;
           font-size: 0 !important;
           letter-spacing: 0 !important;
           color: transparent !important;
           border-radius: 50% !important;
-          background: linear-gradient(135deg, #ff5a1f, #ff8a1e) !important;
-          box-shadow:
-            0 8px 24px rgba(0,0,0,.4),
-            0 0 20px rgba(255,92,0,.6),
-            0 0 44px rgba(255,92,0,.28),
-            inset 0 1px 0 rgba(255,255,255,.3) !important;
         }
-        #root header div[class*="max-w-[560px]"] button:last-child::after {
+        #root header div[class*="max-w-[560px]"]:hover button:last-child::after,
+        #root header div[class*="max-w-[560px]"]:focus-within button:last-child::after {
           content: "⌕" !important;
           position: absolute !important;
           inset: 0 !important;
@@ -245,10 +298,9 @@
           align-items: center !important;
           justify-content: center !important;
           color: #fff !important;
-          font-size: 20px !important;
+          font-size: 17px !important;
           font-weight: 700 !important;
           line-height: 1 !important;
-          transform: translateY(-1px) !important;
           text-shadow: 0 1px 4px rgba(0,0,0,.4);
         }
       }
