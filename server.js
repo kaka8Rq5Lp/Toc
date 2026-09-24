@@ -236,7 +236,7 @@ async function searchDeezer(q, limit) {
 /* ---------- fontes rápidas + licenciadas (funcionam no datacenter Render) ---------- */
 /* Jamendo: faixas COMPLETAS, licenciadas, CDN rápido.
    JAMENDO_CLIENT_ID no ambiente Render; fallback público (projetos open-source). */
-const JAMENDO_ID = process.env.JAMENDO_CLIENT_ID || '98c98249';
+const JAMENDO_ID = process.env.JAMENDO_CLIENT_ID || 'b0b12923';
 let jamendoWarned = false;
 async function searchJamendo(q, limit) {
   if (!JAMENDO_ID) {
@@ -251,9 +251,11 @@ async function searchJamendo(q, limit) {
     const r = await fetch('https://api.jamendo.com/v3.0/tracks/?' + p.toString(), { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return [];
     const d = await r.json();
+    const qraw = String(q || '').trim();
     return ((d && d.results) || []).filter((x) => x && (x.audio || x.audiodownload)).map((x) => {
       const dur = Math.round(Number(x.duration) || 0);
       if (dur && (dur < 30 || dur > 1500)) return null;
+      if (!queryWordHit(x.name, x.artist_name, qraw)) return null; /* false friends fora */
       return {
         id: 'jm_' + x.id, title: x.name || 'Sem título', uploader: x.artist_name || 'Desconhecido',
         duration: dur, duration_str: secondsToTime(dur),
@@ -298,6 +300,51 @@ function searchCacheSet(q, results) {
 /* URLs diretas licenciadas tocam sem "resolver" (sem voltas) */
 const DIRECT_RE = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i;
 function isDirectLicensed(u) { return DIRECT_RE.test(String(u || '')); }
+/* similaridade título+artista: o lookup de áudio NUNCA pode trocar a música
+   (capa certa + áudio errado). Exige título parecido, senão devolve vazio. */
+function nrmSim(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function titleSimScore(want, got) {
+  const x = nrmSim(want), y = nrmSim(got);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (x.includes(y) || y.includes(x)) return Math.min(x.length, y.length) / Math.max(x.length, y.length);
+  const xs = new Set(x.split(' '));
+  const yw = y.split(' ').filter(Boolean);
+  if (!yw.length) return 0;
+  let hit = 0;
+  for (const w of yw) if (xs.has(w)) hit++;
+  return hit / yw.length;
+}
+function artistSimScore(want, got) {
+  const x = nrmSim(want), y = nrmSim(got);
+  if (!x || !y) return 0.5; /* sem artista p/ comparar → não chumba nem aprova */
+  if (x === y || x.includes(y) || y.includes(x)) return 1;
+  const xs = new Set(x.split(' '));
+  const yw = y.split(' ').filter(Boolean);
+  if (!yw.length) return 0.5;
+  let hit = 0;
+  for (const w of yw) if (xs.has(w)) hit++;
+  return hit / yw.length;
+}
+/* escolhe o candidato que é MESMO a música pedida; abaixo de 0.55 = outra música → null */
+function pickBestAudio(cands, title, artist) {
+  const scored = (cands || []).filter((c) => c && c.url).map((c) => {
+    const ts = titleSimScore(title, c.title);
+    const as = artistSimScore(artist, c.uploader);
+    return { c, ts, score: ts * 0.7 + as * 0.3 };
+  }).filter((s) => s.ts >= 0.55).sort((a, b) => b.score - a.score);
+  return scored.length ? scored[0].c : null;
+}
+/* anti-false-friends: título ou artista tem de conter palavra da busca (ex.: "nga"
+   albanês/filipino/vietnamita não passa quando se procura o rapper NGA) */
+function queryWordHit(title, artist, q) {
+  const hay = ' ' + nrmSim(String(title || '') + ' ' + String(artist || '')) + ' ';
+  const words = nrmSim(q).split(' ').filter((w) => w.length >= 3);
+  if (!words.length) return true;
+  return words.some((w) => hay.includes(' ' + w) || hay.includes(' ' + w + ' ') || hay.includes(w));
+}
 /* SÓ música MP3: exclui audiobooks/palestras (faixas 30s–25min; fora disso é falatório) */
 function archLen(f) {
   const l = parseFloat((f && (f.length || f['playtime'])) || '');
@@ -571,9 +618,10 @@ async function handleApi(req, res, url, p) {
     }
     const query = (title + ' ' + artist).trim();
     if (!original && query) {
-      /* lookup rápido SÓ em fontes licenciadas (sem YouTube) */
-      const [jm, it, dz] = await Promise.all([searchJamendo(query, 3).catch(() => []), searchItunes(query, 3).catch(() => []), searchDeezer(query, 3).catch(() => [])]);
-      const pick = [...jm, ...it, ...dz][0];
+      /* lookup rápido SÓ em fontes licenciadas (sem YouTube) + scoring:
+         nunca trocar a música (capa certa + eletrónica errada) */
+      const [jm, it, dz] = await Promise.all([searchJamendo(query, 4).catch(() => []), searchItunes(query, 4).catch(() => []), searchDeezer(query, 4).catch(() => [])]);
+      const pick = pickBestAudio([...jm, ...it, ...dz], title, artist);
       if (pick && pick.url) return json(res, { url: original, stream_url: pick.url, title: pick.title, uploader: pick.uploader, duration: pick.duration || 0, duration_str: pick.duration_str || '--:--', thumbnail: pick.thumbnail || '' });
       return ok('');
     }
