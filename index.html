@@ -95,111 +95,77 @@
         min-height: 74px;
         padding-top: env(safe-area-inset-top, 0px);
       }
-      /* SEARCH como na imagem: fechado = só o círculo laranja; ao clicar expande a pill.
-         Lógica intacta: mesmos elementos/handlers, sem position:fixed, sem mover DOM. */
+      /* SEARCH mobile: pill do React escondida; entra o componente flutuante (HTML/CSS/JS dele, lógica do React intacta via ponte) */
       #root header div[class*="max-w-[560px]"] {
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        gap: 0 !important;
-        width: auto !important;
-        max-width: none !important;
-        min-width: 0 !important;
-        background: transparent !important;
-        border: 1px solid transparent !important;
-        border-radius: 999px !important;
-        padding: 6px !important;
-        transition: all .25s ease !important;
-      }
-      /* icon lupa original escondido quando fechado */
-      #root header div[class*="max-w-[560px]"] svg {
         display: none !important;
       }
-      /* input existe mas colapsado (largura 0) — continua focável ao abrir */
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
-        flex: 0 0 auto !important;
-        width: 0 !important;
-        min-width: 0 !important;
-        max-width: 0 !important;
-        opacity: 0 !important;
-        padding: 0 !important;
-        background: transparent !important;
-        border: none !important;
-        outline: none !important;
-        color: #fff !important;
-        pointer-events: none !important;
-        transition: all .25s ease !important;
+      .toc-float-wrap{
+        position:relative; z-index:20;
+        width:56px; height:56px;
+        transition: width 0.55s cubic-bezier(0.34,1.56,0.64,1),
+                    background 0.3s ease, box-shadow 0.3s ease;
       }
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
-      /* botão = floating icon laranja com glow (elemento e handler originais) */
-      #root header div[class*="max-w-[560px]"] button:last-child {
-        flex-shrink: 0 !important;
-        width: 52px !important;
-        height: 52px !important;
-        min-width: 52px !important;
-        padding: 0 !important;
-        font-size: 0 !important;
-        letter-spacing: 0 !important;
-        color: transparent !important;
-        border: 1px solid rgba(255,255,255,.18) !important;
-        border-radius: 50% !important;
-        background: radial-gradient(circle at 50% 35%, #ff7a3d 0%, #ff5a1f 55%, #e64a10 100%) !important;
-        box-shadow: 0 0 16px rgba(255,90,31,.55), 0 0 38px rgba(255,90,31,.30), 0 4px 14px rgba(0,0,0,.45) !important;
-        position: relative !important;
-        cursor: pointer !important;
+      .toc-float-wrap.is-open{ width:min(420px, 92vw); }
+      .toc-float-btn{
+        width:56px; height:56px; border-radius:999px;
+        background:#ff5c00; border:none; cursor:pointer;
+        display:grid; place-items:center;
+        box-shadow:
+          0 0 0 1px rgba(255,92,0,0.2) inset,
+          0 8px 24px rgba(0,0,0,0.4),
+          0 0 20px rgba(255,92,0,0.55),
+          0 0 40px rgba(255,92,0,0.25);
+        transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.25s ease;
       }
-      #root header div[class*="max-w-[560px]"] button:last-child::after {
-        content: "⌕" !important;
-        position: absolute !important;
-        inset: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        color: #fff !important;
-        font-size: 21px !important;
-        line-height: 1 !important;
-        transform: translateY(-1px) !important;
+      .toc-float-btn svg{ width:22px; height:22px; }
+      .toc-float-wrap.is-open .toc-float-btn{ opacity:0; pointer-events:none; transform:scale(0.8); }
+      .toc-float-field{
+        position:absolute; inset:0;
+        display:flex; align-items:center; gap:10px;
+        padding:0 8px 0 18px;
+        background:#121212;
+        border:1px solid rgba(255,92,0,0.45);
+        border-radius:999px;
+        box-shadow:
+          0 0 0 1px rgba(255,92,0,0.15) inset,
+          0 12px 40px rgba(0,0,0,0.6),
+          0 0 24px rgba(255,92,0,0.35),
+          0 0 48px rgba(255,92,0,0.15);
+        opacity:0; pointer-events:none;
+        transform:scale(0.92);
+        transition: all 0.5s cubic-bezier(0.34,1.56,0.64,1);
       }
-      /* ABERTO: pill completa por baixo do header, header acima do blur */
-      body.toc-search-open #root header { z-index: 70 !important; }
-      body.toc-search-open::after {
-        content: "" !important;
-        position: fixed !important;
-        inset: 0 !important;
-        background: rgba(0,0,0,.6) !important;
-        backdrop-filter: blur(8px) !important;
-        -webkit-backdrop-filter: blur(8px) !important;
-        z-index: 60 !important;
+      .toc-float-wrap.is-open .toc-float-field{
+        opacity:1; pointer-events:auto; transform:scale(1);
       }
-      body.toc-search-open #root header div[class*="max-w-[560px]"] {
-        gap: 6px !important;
-        width: 100% !important;
-        background: #222 !important;
-        border: 1px solid #333 !important;
-        padding: 6px 6px 6px 12px !important;
-        box-shadow: 0 8px 30px rgba(0,0,0,.6) !important;
+      .toc-float-icon{ display:grid; place-items:center; }
+      .toc-float-icon svg{ width:20px; height:20px; }
+      .toc-float-input{
+        flex:1; background:transparent; border:none; outline:none;
+        color:#f5f5f5; font-size:16px; letter-spacing:0.02em;
+        caret-color:#ff5c00; min-width:0;
       }
-      body.toc-search-open #root header div[class*="max-w-[560px]"] svg {
-        display: block !important;
-        color: #555 !important;
-        stroke: #555 !important;
-        flex-shrink: 0 !important;
+      .toc-float-close{
+        width:36px; height:36px; border-radius:999px;
+        border:none; background:rgba(255,255,255,0.06);
+        color:rgba(255,255,255,0.5); cursor:pointer;
+        display:grid; place-items:center;
+        transition: all 0.2s ease; flex-shrink:0;
       }
-      body.toc-search-open #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
-        flex: 1 1 auto !important;
-        width: auto !important;
-        max-width: none !important;
-        opacity: 1 !important;
-        pointer-events: auto !important;
+      .toc-float-close:hover{ background:rgba(255,255,255,0.1); color:#fff; }
+      .toc-float-close svg{ width:16px; height:16px; }
+      .toc-float-backdrop{
+        position:fixed; inset:0;
+        background:rgba(0,0,0,0.65);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        z-index:10; opacity:0; pointer-events:none;
+        transition: opacity 0.4s ease;
       }
-      body.toc-search-open #root header div[class*="max-w-[560px]"] button:last-child {
-        width: 44px !important;
-        height: 44px !important;
-        min-width: 44px !important;
-      }
-      body.toc-search-open #root header div[class*="max-w-[560px]"] button:last-child::after {
-        font-size: 19px !important;
-      }
+      .toc-float-backdrop.is-visible{ opacity:1; pointer-events:auto; }
+    }
+    @media (min-width: 768px) {
+      #tocFloat, #tocBackdrop { display: none !important; }
     }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
     #root [class*="pb-24"] { padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important; }
@@ -322,31 +288,93 @@
   <script src="links.js?v=6" defer></script>
   <script src="player-bridge.js?v=100" defer></script>
   <script>
-    /* SEARCH mobile: o botão laranja (elemento original) abre/fecha a pill.
-       Só alterna classe + foco — sem criar/remover/mover DOM, sem fixed. */
+    /* SEARCH flutuante mobile (HTML/CSS/JS do mock, tal e qual).
+       PONTE p/ a lógica existente: o que se escreve no .toc-float-input é
+       espelhado no input do React (via setter nativo + evento input), por isso
+       a pesquisa filtra igual; o inverso (ex.: ✕ do React) espelha de volta. */
     (function () {
-      function input() {
+      var FLOAT_HTML = '<div class="toc-float-wrap" id="tocFloat">'
+        + '<button class="toc-float-btn" aria-label="Abrir busca">'
+        + '<svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-3.5-3.5"/></svg>'
+        + '</button>'
+        + '<div class="toc-float-field">'
+        + '<span class="toc-float-icon">'
+        + '<svg viewBox="0 0 24 24" fill="none" stroke="#ff5c00" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6"/><path d="m20 20-3.5-3.5"/></svg>'
+        + '</span>'
+        + '<input type="text" class="toc-float-input" placeholder="Procurar música..." />'
+        + '<button class="toc-float-close" aria-label="Fechar">'
+        + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>'
+        + '</button>'
+        + '</div></div>'
+        + '<div class="toc-float-backdrop" id="tocBackdrop"></div>';
+      var syncing = false;
+      function reactInput() {
         try { return document.querySelector('#root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]'); } catch (e) { return null; }
       }
-      function open() {
+      function setReactValue(v) {
+        var el = reactInput();
+        if (!el) return;
         try {
-          document.body.classList.add('toc-search-open');
-          setTimeout(function () { try { var i = input(); if (i) i.focus({ preventScroll: true }); } catch (e) { try { input().focus(); } catch (e2) {} } }, 120);
+          if (el.value === v) return;
+          syncing = true;
+          var proto = window.HTMLInputElement ? window.HTMLInputElement.prototype : null;
+          var desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+          if (desc && desc.set) desc.set.call(el, v);
+          else el.value = v;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch (e) {}
+        finally { syncing = false; }
+      }
+      function ensure() {
+        try {
+          if (window.innerWidth >= 768) return;
+          if (document.getElementById('tocFloat')) return;
+          var pill = null;
+          try { pill = document.querySelector('#root header div[class*="max-w-[560px]"]'); } catch (e) {}
+          if (!pill || !pill.parentElement) return;
+          var host = document.createElement('div');
+          host.innerHTML = FLOAT_HTML;
+          var wrap = host.firstChild;
+          var backdrop = host.lastChild;
+          pill.parentElement.insertBefore(wrap, pill);
+          document.body.appendChild(backdrop);
+          var btn = wrap.querySelector('.toc-float-btn');
+          var closeB = wrap.querySelector('.toc-float-close');
+          var input = wrap.querySelector('.toc-float-input');
+          var ri = reactInput();
+          if (ri && ri.value) input.value = ri.value;
+          function openSearch() {
+            wrap.classList.add('is-open');
+            backdrop.classList.add('is-visible');
+            setTimeout(function () { try { input.focus({ preventScroll: true }); } catch (e) { try { input.focus(); } catch (e2) {} } }, 80);
+          }
+          function closeSearch() {
+            wrap.classList.remove('is-open');
+            backdrop.classList.remove('is-visible');
+          }
+          btn.addEventListener('click', openSearch);
+          closeB.addEventListener('click', closeSearch);
+          backdrop.addEventListener('click', closeSearch);
+          document.addEventListener('keydown', function (e) { if (e && e.key === 'Escape') closeSearch(); });
+          input.addEventListener('input', function () { if (!syncing) setReactValue(input.value); });
+          var r = reactInput();
+          if (r) r.addEventListener('input', function () {
+            if (syncing) return;
+            try { if (input.value !== r.value) input.value = r.value; } catch (e) {}
+          });
         } catch (e) {}
       }
-      function close() { try { document.body.classList.remove('toc-search-open'); } catch (e) {} }
-      document.addEventListener('click', function (e) {
-        if (window.innerWidth >= 768) return;
-        var t = null;
-        try { t = e.target && e.target.closest ? e.target.closest('#root header div[class*="max-w-[560px]"]') : null; } catch (ee) {}
-        if (!document.body.classList.contains('toc-search-open')) {
-          if (t) { try { e.stopPropagation(); } catch (ee) {} open(); }
-          return;
-        }
-        if (!t) close();
-      }, true);
-      document.addEventListener('keydown', function (e) { if (e && e.key === 'Escape') close(); });
-      window.addEventListener('resize', function () { if (window.innerWidth >= 768) close(); });
+      setInterval(ensure, 800);
+      window.addEventListener('resize', function () {
+        if (window.innerWidth < 768) return;
+        try {
+          var w = document.getElementById('tocFloat');
+          var b = document.getElementById('tocBackdrop');
+          if (w) w.remove();
+          if (b) b.remove();
+        } catch (e) {}
+      });
     })();
   </script>
   <script>
