@@ -304,6 +304,10 @@
           text-shadow: 0 1px 4px rgba(0,0,0,.4);
         }
       }
+    /* --- MOBILE HEADER: remove botão entre logo e search (voltar nowplaying) --- */
+    @media (max-width: 767px) {
+      #root header > button[class*="md:hidden"] { display: none !important; }
+    }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
     #root [class*="pb-24"] { padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important; }
 
@@ -420,8 +424,15 @@
   <script>
     /* limpa resíduo das faixas demo/fictícias (antes do React arrancar) */
     try { localStorage.removeItem('toc.hist'); } catch (e) {}
+    /* zera os 4 cartões demo nos Favoritos: default antigo era [1,2,4,5] */
+    try {
+      var _f = JSON.parse(localStorage.getItem('toc.favs') || '[]');
+      if (Array.isArray(_f) && _f.length && _f.every(function (x) { return [1,2,3,4,5,6].indexOf(x) !== -1; })) {
+        localStorage.setItem('toc.favs', '[]');
+      }
+    } catch (e) {}
   </script>
-  <script src="bundle.js?v=22" defer></script>
+  <script src="bundle.js?v=23" defer></script>
   <script src="links.js?v=6" defer></script>
   <script src="player-bridge.js?v=100" defer></script>
   <script>
