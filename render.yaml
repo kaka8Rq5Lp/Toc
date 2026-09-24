@@ -3,7 +3,7 @@ services:
     name: toc
     runtime: node
     plan: free
-    buildCommand: mkdir -p bin && curl -L --fail -o bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp && chmod +x bin/yt-dlp && npm install
+    buildCommand: mkdir -p bin && curl -L --fail -o bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux && chmod +x bin/yt-dlp && bin/yt-dlp --version && npm install
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:

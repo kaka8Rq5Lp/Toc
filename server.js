@@ -42,22 +42,33 @@ function json(res, obj, status, req) {
   res.end(out);
 }
 function ytDlpBin() { try { if (fs.existsSync(YTDLP)) return YTDLP; } catch (e) {} return 'yt-dlp'; }
-function ytResolve(args, timeoutMs) {
+/* player_client: web/tv default falha em datacenter (Render) — android/mweb/web_safari funcionam */
+const YT_CLIENTS = ['android', 'mweb', 'web_safari', 'web_embedded', 'android_vr'];
+function ytClientArgs(client) {
+  return ['--extractor-args', 'youtube:player_client=' + client];
+}
+function ytRun(args, timeoutMs) {
   return new Promise((resolve) => {
-    execFile(ytDlpBin(), args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
-      if (err) { console.error('[yt-dlp]', err.message); return resolve(''); }
-      resolve(String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean)[0] || '');
+    execFile(ytDlpBin(), args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err) { console.error('[yt-dlp]', err.message); return resolve({ ok: false, lines: [] }); }
+      resolve({ ok: true, lines: String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean) });
     });
   });
 }
+async function ytResolve(args, timeoutMs) {
+  for (const c of YT_CLIENTS) {
+    const r = await ytRun(ytClientArgs(c).concat(args), timeoutMs);
+    if (r.ok && r.lines.length) return r.lines[0] || '';
+  }
+  return '';
+}
 /* todas as linhas de output (p/ listar durações de vários resultados) */
-function ytResolveLines(args, timeoutMs) {
-  return new Promise((resolve) => {
-    execFile(ytDlpBin(), args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
-      if (err) { console.error('[yt-dlp]', err.message); return resolve([]); }
-      resolve(String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean));
-    });
-  });
+async function ytResolveLines(args, timeoutMs) {
+  for (const c of YT_CLIENTS) {
+    const r = await ytRun(ytClientArgs(c).concat(args), timeoutMs);
+    if (r.ok && r.lines.length) return r.lines;
+  }
+  return [];
 }
 /* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada (evita versões com intro longa/outro) */
 async function pickYoutubeByDuration(query, expectDur) {
@@ -380,7 +391,9 @@ async function handleApi(req, res, url, p) {
       if (direct) return json(res, { url: original, stream_url: direct, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
       console.error('[stream] sem resultado YouTube para:', query || original);
     }
-    return json(res, { url: original, stream_url: original, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+    /* nunca devolver watch URL do YouTube como stream (o browser não toca HTML) */
+    const dead = /youtube\.com|youtu\.be/i.test(original) ? '' : original;
+    return json(res, { url: original, stream_url: dead, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
   }
   if (p === '/api/proxy-audio') {
     const target = url.searchParams.get('url') || '';
