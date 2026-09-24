@@ -234,9 +234,9 @@ async function searchDeezer(q, limit) {
   } catch (e) { console.error('[Deezer]', e.message); return []; }
 }
 /* ---------- fontes rápidas + licenciadas (funcionam no datacenter Render) ---------- */
-/* Jamendo: faixas COMPLETAS, licenciadas, CDN rápido. Precisa de client_id free:
-   regista em https://developer.jamendo.com e define JAMENDO_CLIENT_ID no ambiente. */
-const JAMENDO_ID = process.env.JAMENDO_CLIENT_ID || '';
+/* Jamendo: faixas COMPLETAS, licenciadas, CDN rápido.
+   JAMENDO_CLIENT_ID no ambiente Render; fallback público (projetos open-source). */
+const JAMENDO_ID = process.env.JAMENDO_CLIENT_ID || '98c98249';
 let jamendoWarned = false;
 async function searchJamendo(q, limit) {
   if (!JAMENDO_ID) {
