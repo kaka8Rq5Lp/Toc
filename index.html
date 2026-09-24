@@ -406,10 +406,17 @@
     }
     /* neon fixo no banner da sidebar (injetado pelo bridge) */
     img[data-toc-logo] { animation: neon 1.8s ease-in-out infinite alternate; border-radius: 8px; }
-    /* logo mobile no header: escondido no desktop */
+    /* logo mobile no header: escondido no desktop, maior no telemóvel */
     img[data-toc-logo-mobile] { display: none; animation: neon 1.8s ease-in-out infinite alternate; }
     @media (max-width: 767px) {
-      img[data-toc-logo-mobile] { display: block !important; }
+      img[data-toc-logo-mobile] {
+        display: block !important;
+        width: 58px !important;
+        height: 58px !important;
+        min-width: 58px !important;
+        object-fit: contain !important;
+        border-radius: 12px !important;
+      }
     }
 
     /* --- SKELETON LOADING: subtle shimmer --- */
