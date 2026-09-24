@@ -95,20 +95,68 @@
         min-height: 74px;
         padding-top: env(safe-area-inset-top, 0px);
       }
-      /* SEARCH BAR estilo do print — só mobile */
+      /* SEARCH: floating icon laranja + overlay com blur — só mobile */
+      #toc-search-fab {
+        display: none;
+      }
       #root header div[class*="max-w-[560px]"] {
-        display: flex !important;
+        display: flex;
+      }
+      /* botão flutuante */
+      #toc-search-fab {
+        width: 44px !important;
+        height: 44px !important;
+        min-width: 44px !important;
+        border-radius: 999px !important;
+        background: #1a1a1a !important;
+        border: 1px solid #2a2a2a !important;
         align-items: center !important;
-        gap: 6px !important;
-        width: 100% !important;
+        justify-content: center !important;
+        cursor: pointer !important;
+        flex-shrink: 0 !important;
+      }
+      #toc-search-fab svg {
+        width: 18px !important;
+        height: 18px !important;
+        stroke: #ff5a1f !important;
+        color: #ff5a1f !important;
+      }
+      /* mobile: esconde a pill, mostra só o icon */
+      #root header div[class*="max-w-[560px]"] {
+        display: none !important;
+      }
+      #toc-search-fab {
+        display: inline-flex !important;
+      }
+      /* overlay aberto: backdrop blur + pill centrada */
+      body.toc-search-open::after {
+        content: "" !important;
+        position: fixed !important;
+        inset: 0 !important;
+        background: rgba(0,0,0,.6) !important;
+        backdrop-filter: blur(8px) !important;
+        -webkit-backdrop-filter: blur(8px) !important;
+        z-index: 80 !important;
+      }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] {
+        display: flex !important;
+        position: fixed !important;
+        top: calc(env(safe-area-inset-top, 0px) + 84px) !important;
+        left: 12px !important;
+        right: 12px !important;
+        width: auto !important;
         max-width: none !important;
         min-width: 0 !important;
-        background: #161616 !important;
-        border: 1px solid #222 !important;
+        z-index: 90 !important;
+        align-items: center !important;
+        gap: 6px !important;
+        background: #222 !important;
+        border: 1px solid #333 !important;
         border-radius: 999px !important;
         padding: 6px 6px 6px 12px !important;
+        box-shadow: 0 8px 30px rgba(0,0,0,.6) !important;
       }
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+      body.toc-search-open #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
         flex: 1 1 auto !important;
         min-width: 0 !important;
         width: auto !important;
@@ -117,8 +165,8 @@
         outline: none !important;
         color: #fff !important;
       }
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
-      #root header div[class*="max-w-[560px]"] button:last-child {
+      body.toc-search-open #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] button:last-child {
         flex-shrink: 0 !important;
         background: #ff5a1f !important;
         color: #fff !important;
@@ -129,6 +177,10 @@
         letter-spacing: .14em !important;
         border: none !important;
       }
+    }
+    /* desktop: pill normal do React, sem FAB */
+    @media (min-width: 768px) {
+      #toc-search-fab { display: none !important; }
     }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
     #root [class*="pb-24"] { padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important; }
@@ -250,6 +302,55 @@
   <script src="bundle.js?v=22" defer></script>
   <script src="links.js?v=6" defer></script>
   <script src="player-bridge.js?v=99" defer></script>
+  <script>
+    /* SEARCH FAB mobile: icon laranja -> abre a pill em overlay com blur */
+    (function () {
+      function pill() {
+        try { return document.querySelector('#root header div[class*="max-w-[560px]"]'); } catch (e) { return null; }
+      }
+      function input() {
+        try { var p = pill(); return p ? p.querySelector('input[placeholder*="Procurar"]') : document.querySelector('#root header input[placeholder*="Procurar"]'); } catch (e) { return null; }
+      }
+      function open() {
+        try {
+          document.body.classList.add('toc-search-open');
+          var i = input();
+          if (i) setTimeout(function () { try { i.focus({ preventScroll: true }); } catch (e) { try { i.focus(); } catch (e2) {} } }, 60);
+        } catch (e) {}
+      }
+      function close() { try { document.body.classList.remove('toc-search-open'); } catch (e) {} }
+      function ensureFab() {
+        try {
+          if (window.innerWidth >= 768) { close(); return; }
+          var p = pill();
+          if (!p || !p.parentElement) return;
+          if (document.getElementById('toc-search-fab')) return;
+          var b = document.createElement('button');
+          b.id = 'toc-search-fab';
+          b.type = 'button';
+          b.setAttribute('aria-label', 'Procurar');
+          b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="#ff5a1f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>';
+          b.addEventListener('click', function (e) {
+            try { e.preventDefault(); e.stopPropagation(); } catch (ee) {}
+            if (document.body.classList.contains('toc-search-open')) close();
+            else open();
+          });
+          p.parentElement.insertBefore(b, p);
+          document.addEventListener('keydown', function (e) { if (e && e.key === 'Escape') close(); });
+          document.addEventListener('click', function (e) {
+            if (!document.body.classList.contains('toc-search-open')) return;
+            var t = e.target;
+            try {
+              if (t && t.closest && (t.closest('#toc-search-fab') || t.closest('div[class*="max-w-[560px]"]'))) return;
+            } catch (ee) {}
+            close();
+          }, true);
+        } catch (e) {}
+      }
+      setInterval(ensureFab, 800);
+      window.addEventListener('resize', function () { if (window.innerWidth >= 768) close(); });
+    })();
+  </script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
