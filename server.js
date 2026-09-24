@@ -1,4 +1,4 @@
-/* TOC — servidor + API real (busca Deezer/Archive, stream YouTube via yt-dlp, proxy áudio). Zero deps. */
+/* TOC — servidor + API real (busca Archive/Jamendo/Deezer/iTunes, YouTube só opt-in ?yt=1, proxy áudio). Zero deps. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -221,7 +221,7 @@ async function pickYoutubeByDuration(query, expectDur) {
 }
 async function searchDeezer(q, limit) {
   try {
-    const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=' + (limit || 10), { signal: AbortSignal.timeout(12000) });
+    const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=' + (limit || 10), { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return [];
     const d = await r.json();
     return (d.data || []).filter((x) => x.preview).map((x) => ({
@@ -233,6 +233,71 @@ async function searchDeezer(q, limit) {
     }));
   } catch (e) { console.error('[Deezer]', e.message); return []; }
 }
+/* ---------- fontes rápidas + licenciadas (funcionam no datacenter Render) ---------- */
+/* Jamendo: faixas COMPLETAS, licenciadas, CDN rápido. Precisa de client_id free:
+   regista em https://developer.jamendo.com e define JAMENDO_CLIENT_ID no ambiente. */
+const JAMENDO_ID = process.env.JAMENDO_CLIENT_ID || '';
+let jamendoWarned = false;
+async function searchJamendo(q, limit) {
+  if (!JAMENDO_ID) {
+    if (!jamendoWarned) { jamendoWarned = true; console.error('[Jamendo] sem JAMENDO_CLIENT_ID — fonte desligada'); }
+    return [];
+  }
+  try {
+    const p = new URLSearchParams({
+      client_id: JAMENDO_ID, format: 'json', limit: String(Math.min(Math.max(limit || 6, 1), 12)),
+      search: String(q || '').trim(), audioformat: 'mp32', include: 'musicinfo',
+    });
+    const r = await fetch('https://api.jamendo.com/v3.0/tracks/?' + p.toString(), { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return [];
+    const d = await r.json();
+    return ((d && d.results) || []).filter((x) => x && (x.audio || x.audiodownload)).map((x) => {
+      const dur = Math.round(Number(x.duration) || 0);
+      if (dur && (dur < 30 || dur > 1500)) return null;
+      return {
+        id: 'jm_' + x.id, title: x.name || 'Sem título', uploader: x.artist_name || 'Desconhecido',
+        duration: dur, duration_str: secondsToTime(dur),
+        thumbnail: x.album_image || x.image || '',
+        url: x.audio || x.audiodownload, original_url: x.shareurl || x.audio,
+        source: 'jamendo', source_label: 'Completa', allow_offline: false, is_preview: false,
+      };
+    }).filter(Boolean);
+  } catch (e) { console.error('[Jamendo]', e.message); return []; }
+}
+/* iTunes Search: previews 30s licenciados, sem chave, nunca bloqueado no datacenter */
+async function searchItunes(q, limit) {
+  try {
+    const p = new URLSearchParams({ term: String(q || '').trim(), media: 'music', entity: 'song', limit: String(Math.min(Math.max(limit || 8, 1), 12)) });
+    const r = await fetch('https://itunes.apple.com/search?' + p.toString(), { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return [];
+    const d = await r.json();
+    return ((d && d.results) || []).filter((x) => x && x.previewUrl).map((x) => {
+      const dur = Math.round((Number(x.trackTimeMillis) || 0) / 1000);
+      return {
+        id: 'it_' + x.trackId, title: x.trackName || 'Sem título', uploader: x.artistName || 'Desconhecido',
+        duration: dur, duration_str: secondsToTime(dur),
+        thumbnail: String(x.artwork100 || '').replace('100x100', '600x600'),
+        url: x.previewUrl, original_url: x.trackViewUrl || x.previewUrl,
+        source: 'itunes_preview', source_label: 'Preview', is_preview: true,
+      };
+    });
+  } catch (e) { console.error('[iTunes]', e.message); return []; }
+}
+/* cache busca: query → resultados (10min, max 200) — evita repetir chamadas lentas */
+const searchCache = new Map();
+function searchCacheGet(q) {
+  const hit = searchCache.get(String(q || '').toLowerCase());
+  if (hit && Date.now() - hit.t < 10 * 60 * 1000) return hit.results;
+  searchCache.delete(String(q || '').toLowerCase());
+  return null;
+}
+function searchCacheSet(q, results) {
+  searchCache.set(String(q || '').toLowerCase(), { t: Date.now(), results });
+  if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
+}
+/* URLs diretas licenciadas tocam sem "resolver" (sem voltas) */
+const DIRECT_RE = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i;
+function isDirectLicensed(u) { return DIRECT_RE.test(String(u || '')); }
 /* SÓ música MP3: exclui audiobooks/palestras (faixas 30s–25min; fora disso é falatório) */
 function archLen(f) {
   const l = parseFloat((f && (f.length || f['playtime'])) || '');
@@ -240,7 +305,7 @@ function archLen(f) {
 }
 async function pickArchiveAudio(identifier) {
   try {
-    const r = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(12000) });
+    const r = await fetch('https://archive.org/metadata/' + encodeURIComponent(identifier), { signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
     const files = (await r.json()).files || [];
     const mp3 = files.filter((f) => /\.mp3$/i.test(f.name || '') && !/\.(part|torrent)$/i.test(f.name || ''));
@@ -282,7 +347,7 @@ async function searchArchive(q, limit) {
     p.set('q', '(title:(' + clean + ') OR creator:(' + clean + ')) AND mediatype:audio AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*) AND -collection:librivoxaudio AND -collection:audio_bookspoetry AND -collection:audio_books AND -subject:"audiobook" AND -subject:"poetry" AND -subject:"sermon" AND -subject:"lecture" AND -subject:"podcast" AND -subject:"interview"');
     ['identifier', 'title', 'creator', 'date', 'licenseurl'].forEach((f) => p.append('fl[]', f));
     p.set('sort[]', 'downloads desc'); p.set('rows', String((limit || 4) * 3)); p.set('page', '1'); p.set('output', 'json');
-    const r = await fetch('https://archive.org/advancedsearch.php?' + p.toString(), { signal: AbortSignal.timeout(15000) });
+    const r = await fetch('https://archive.org/advancedsearch.php?' + p.toString(), { signal: AbortSignal.timeout(10000) });
     if (!r.ok) return [];
     const docs = ((((await r.json()).response) || {}).docs || []).filter((x) => archTitleHit(x.title || x.identifier || '', clean));
     const urls = await Promise.all(docs.slice(0, limit || 4).map((x) => pickArchiveAudio(x.identifier || '')));
@@ -467,9 +532,17 @@ async function handleApi(req, res, url, p) {
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json(res, { error: 'Query vazia' }, 400);
-    const [archive, youtube, deezer] = await Promise.all([searchArchive(q, 4).catch(() => []), searchYoutube(q, 6).catch(() => []), searchDeezer(q, 10).catch(() => [])]);
-    /* COMPLETAS primeiro (Archive livre + YouTube), previews Deezer (30s) depois */
-    return json(res, { results: [...archive, ...youtube, ...deezer] }, 200, req);
+    const cached = searchCacheGet(q);
+    if (cached) return json(res, { results: cached, cached: true }, 200, req);
+    /* RÁPIDO + LICENCIADO por defeito (tudo HTTPS simples, sem bot-check no Render).
+       YouTube só com ?yt=1 (opt-in, lento e sem licença). */
+    const jobs = [searchArchive(q, 3).catch(() => []), searchJamendo(q, 6).catch(() => []), searchDeezer(q, 8).catch(() => []), searchItunes(q, 8).catch(() => [])];
+    if (url.searchParams.get('yt') === '1') jobs.push(searchYoutube(q, 6).catch(() => []));
+    const [archive, jamendo, deezer, itunes, youtube] = await Promise.all(jobs);
+    /* COMPLETAS primeiro (Archive livre + Jamendo), previews (Deezer + iTunes) depois */
+    const results = [...archive, ...jamendo, ...deezer, ...itunes, ...(youtube || [])];
+    searchCacheSet(q, results);
+    return json(res, { results }, 200, req);
   }
   if (p === '/api/lyrics') {
     const track = (url.searchParams.get('track') || '').trim();
@@ -483,31 +556,29 @@ async function handleApi(req, res, url, p) {
     const original = url.searchParams.get('url') || '';
     const title = url.searchParams.get('title') || '';
     const artist = url.searchParams.get('artist') || '';
-    const expectDur = Number(url.searchParams.get('dur') || 0);
     if (!original && !title) return json(res, { error: 'URL vazio' }, 400);
-    const isYt = /youtube\.com|youtu\.be/i.test(original);
-    const query = (title + ' ' + artist).trim();
     const ok = (streamUrl) => json(res, { url: original, stream_url: streamUrl, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+    /* SEM VOLTAS: URL licenciada toca direto, sem resolver nada */
+    if (original && isDirectLicensed(original)) return ok(original);
+    const isYt = /youtube\.com|youtu\.be/i.test(original);
+    /* YouTube só com opt-in ?yt=1 (lento, sem licença). Por defeito não há detours. */
     if (isYt && original) {
-      const direct = await resolveYoutubeStream(ytIdFromUrl(original));
-      if (direct) return ok(direct);
-    }
-    if (query || original) {
-      if (expectDur > 0) {
-        const picked = await pickYoutubeByDuration(query || original, expectDur);
-        if (picked) return ok(picked);
-      } else {
-        const hits = await innertubeSearch(query || original, 2);
-        for (const h of hits) {
-          const direct = await resolveYoutubeStream(h.id);
-          if (direct) return ok(direct);
-        }
+      if (url.searchParams.get('yt') === '1') {
+        const direct = await resolveYoutubeStream(ytIdFromUrl(original));
+        if (direct) return ok(direct);
       }
-      console.error('[stream] sem resultado YouTube para:', query || original);
+      return ok('');
+    }
+    const query = (title + ' ' + artist).trim();
+    if (!original && query) {
+      /* lookup rápido SÓ em fontes licenciadas (sem YouTube) */
+      const [jm, it, dz] = await Promise.all([searchJamendo(query, 3).catch(() => []), searchItunes(query, 3).catch(() => []), searchDeezer(query, 3).catch(() => [])]);
+      const pick = [...jm, ...it, ...dz][0];
+      if (pick && pick.url) return json(res, { url: original, stream_url: pick.url, title: pick.title, uploader: pick.uploader, duration: pick.duration || 0, duration_str: pick.duration_str || '--:--', thumbnail: pick.thumbnail || '' });
+      return ok('');
     }
     /* nunca devolver watch URL do YouTube como stream (o browser não toca HTML) */
-    const dead = isYt ? '' : original;
-    return ok(dead);
+    return ok(isYt ? '' : original);
   }
   if (p === '/api/proxy-audio') {
     const target = url.searchParams.get('url') || '';
