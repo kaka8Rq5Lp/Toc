@@ -95,7 +95,7 @@
         min-height: 74px;
         padding-top: env(safe-area-inset-top, 0px);
       }
-      /* SEARCH BAR pill sempre visível — só muda o icon para laranja no mobile */
+      /* SEARCH BAR pill igual — só o botão com estilo floating laranja (mock 03) */
       #root header div[class*="max-w-[560px]"] {
         display: flex !important;
         align-items: center !important;
@@ -108,10 +108,10 @@
         border-radius: 999px !important;
         padding: 6px 6px 6px 12px !important;
       }
-      /* icon lupa laranja (cor do site) */
+      /* icon lupa original (o destaque laranja vai no botão) */
       #root header div[class*="max-w-[560px]"] svg {
-        color: #ff5a1f !important;
-        stroke: #ff5a1f !important;
+        color: #555 !important;
+        stroke: #555 !important;
         flex-shrink: 0 !important;
       }
       #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
@@ -124,16 +124,33 @@
         color: #fff !important;
       }
       #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
+      /* botão = floating icon laranja com glow (só visual; o elemento e o handler ficam iguais) */
       #root header div[class*="max-w-[560px]"] button:last-child {
         flex-shrink: 0 !important;
-        background: #ff5a1f !important;
-        color: #fff !important;
-        border-radius: 999px !important;
-        padding: 8px 14px !important;
-        font-size: 10px !important;
-        font-weight: 900 !important;
-        letter-spacing: .14em !important;
+        width: 44px !important;
+        height: 44px !important;
+        min-width: 44px !important;
+        padding: 0 !important;
+        font-size: 0 !important;
+        letter-spacing: 0 !important;
+        color: transparent !important;
         border: none !important;
+        border-radius: 50% !important;
+        background: radial-gradient(circle at 50% 35%, #ff7a3d 0%, #ff5a1f 55%, #e64a10 100%) !important;
+        box-shadow: 0 0 16px rgba(255,90,31,.55), 0 0 34px rgba(255,90,31,.28), 0 4px 14px rgba(0,0,0,.45) !important;
+        position: relative !important;
+      }
+      #root header div[class*="max-w-[560px]"] button:last-child::after {
+        content: "⌕" !important;
+        position: absolute !important;
+        inset: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        color: #fff !important;
+        font-size: 19px !important;
+        line-height: 1 !important;
+        transform: translateY(-1px) !important;
       }
     }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
