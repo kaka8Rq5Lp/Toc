@@ -133,16 +133,61 @@ async function resolveYoutubeStream(videoId) {
   if (direct) return direct;
   return await invideoStream(videoId);
 }
+/* busca Innertube WEB: não extrai player (passa no datacenter onde yt-dlp search leva 403) */
+async function innertubeSearch(q, limit) {
+  try {
+    const body = JSON.stringify({
+      context: { client: { clientName: 'WEB', clientVersion: '2.20250918.00.00', hl: 'pt', gl: 'PT' } },
+      query: String(q || '').trim(),
+      params: 'EgIQAQ%3D%3D',
+    });
+    const r = await fetch('https://www.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      body, signal: AbortSignal.timeout(10000),
+    });
+    if (!r.ok) return [];
+    const j = await r.json();
+    const out = [];
+    const seen = new Set();
+    const max = Math.min(Math.max(limit || 6, 1), 12);
+    (function walk(o) {
+      if (!o || typeof o !== 'object' || out.length >= max) return;
+      if (Array.isArray(o)) { for (const x of o) walk(x); return; }
+      const v = o.videoRenderer;
+      if (v && v.videoId && !seen.has(v.videoId)) {
+        seen.add(v.videoId);
+        const title = (v.title && (v.title.simpleText || (v.title.runs || []).map((r) => r.text).join(''))) || '';
+        const owner = (v.ownerText && (v.ownerText.runs || []).map((r) => r.text).join('')) || (v.longBylineText && (v.longBylineText.runs || []).map((r) => r.text).join('')) || '';
+        let dur = 0;
+        const lt = v.lengthText && v.lengthText.simpleText;
+        if (lt) {
+          const p = String(lt).split(':').map(Number);
+          if (p.length === 3) dur = p[0] * 3600 + p[1] * 60 + p[2];
+          else if (p.length === 2) dur = p[0] * 60 + p[1];
+        }
+        if (dur && (dur < 30 || dur > 1500)) return;
+        out.push({ id: v.videoId, title: title || 'Sem título', uploader: owner || 'YouTube', dur: Math.round(dur) || 0 });
+      }
+      for (const k of Object.keys(o)) walk(o[k]);
+    })(j);
+    return out;
+  } catch (e) { console.error('[innertube-search]', e.message); return []; }
+}
 /* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada (evita versões com intro longa/outro) */
 async function pickYoutubeByDuration(query, expectDur) {
   try {
-    /* --flat-playlist: só lista (não extrai player) — não estoura timeout no Render */
-    const rows = await ytResolveLines(['--flat-playlist', '--no-playlist', '--no-warnings', '--print', '%(duration)s|%(id)s', 'ytsearch5:' + query], YT_MS);
-    const cands = rows.map((r) => {
-      const m = /^([\d.]+|NA)\|([A-Za-z0-9_-]{6,})$/.exec(r);
-      if (!m) return null;
-      return { dur: m[1] === 'NA' ? 0 : parseFloat(m[1]), id: m[2] };
-    }).filter(Boolean);
+    const cands = await innertubeSearch(query, 6);
+    if (!cands.length) {
+      const rows = await ytResolveLines(['--flat-playlist', '--no-playlist', '--no-warnings', '--print', '%(duration)s|%(id)s', 'ytsearch5:' + query], YT_MS);
+      for (const r of rows) {
+        const m = /^([\d.]+|NA)\|([A-Za-z0-9_-]{6,})$/.exec(r);
+        if (m) cands.push({ id: m[2], dur: m[1] === 'NA' ? 0 : parseFloat(m[1]), title: '', uploader: '' });
+      }
+    }
     if (!cands.length) return '';
     cands.sort((a, b) => {
       const da = a.dur > 0 ? Math.abs(a.dur - expectDur) : 1e9;
@@ -198,28 +243,14 @@ function archTitleHit(title, q) {
    e o vídeo exato — o play resolve direto sem nova busca (muito mais rápido). */
 async function searchYoutube(q, limit) {
   try {
-    const n = Math.min(Math.max(limit || 5, 1), 8);
-    const rows = await ytResolveLines(['--no-playlist', '--flat-playlist', '--no-warnings', '--print', '%(title)s|%(uploader)s|%(duration)s|%(id)s', 'ytsearch' + n + ':' + q], YT_MS);
-    const out = [];
-    for (const r of rows) {
-      const parts = String(r).split('|');
-      if (parts.length < 4) continue;
-      const id = parts.pop().trim();
-      const durS = parts.pop().trim();
-      const up = parts.pop().trim();
-      const title = parts.join('|').trim();
-      if (!/^[A-Za-z0-9_-]{6,}$/.test(id || '')) continue;
-      const dur = durS === 'NA' ? 0 : parseFloat(durS);
-      if (dur && (dur < 30 || dur > 1500)) continue;
-      out.push({
-        id: 'yt_' + id, title: title || 'Sem título', uploader: up || 'YouTube',
-        duration: Math.round(dur) || 0, duration_str: secondsToTime(dur),
-        thumbnail: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg',
-        url: 'https://www.youtube.com/watch?v=' + id, original_url: 'https://www.youtube.com/watch?v=' + id,
-        source: 'youtube', source_label: 'YouTube', is_preview: false,
-      });
-    }
-    return out;
+    const hits = await innertubeSearch(q, limit || 6);
+    return hits.map((h) => ({
+      id: 'yt_' + h.id, title: h.title || 'Sem título', uploader: h.uploader || 'YouTube',
+      duration: h.dur || 0, duration_str: secondsToTime(h.dur),
+      thumbnail: 'https://i.ytimg.com/vi/' + h.id + '/hqdefault.jpg',
+      url: 'https://www.youtube.com/watch?v=' + h.id, original_url: 'https://www.youtube.com/watch?v=' + h.id,
+      source: 'youtube', source_label: 'YouTube', is_preview: false,
+    }));
   } catch (e) { console.error('[YouTube]', e.message); return []; }
 }
 async function searchArchive(q, limit) {
@@ -445,9 +476,8 @@ async function handleApi(req, res, url, p) {
         const picked = await pickYoutubeByDuration(query || original, expectDur);
         if (picked) return ok(picked);
       }
-      const rows = await ytResolveLines(['--flat-playlist', '--no-playlist', '--no-warnings', '--print', '%(id)s', 'ytsearch1:' + (query || original)], YT_MS);
-      const id = rows.find((r) => /^[A-Za-z0-9_-]{6,}$/.test(r)) || '';
-      const direct = id ? await resolveYoutubeStream(id) : '';
+      const hits = await innertubeSearch(query || original, 1);
+      const direct = hits.length ? await resolveYoutubeStream(hits[0].id) : '';
       if (direct) return ok(direct);
       console.error('[stream] sem resultado YouTube para:', query || original);
     }

@@ -95,24 +95,57 @@
         min-height: 74px;
         padding-top: env(safe-area-inset-top, 0px);
       }
-      /* SEARCH mobile: pill original sempre visível e funcional.
-         Só o desenho muda: botão círculo #ff5c00 com glow neon do mock. Sem JS, sem backdrop. */
+    }
+      /* --- SEARCH BAR NEON TOC (desktop + mobile) --- */
       #root header div[class*="max-w-[560px]"] {
         display: flex !important;
         align-items: center !important;
-        gap: 6px !important;
+        gap: 8px !important;
         width: 100% !important;
-        max-width: none !important;
         min-width: 0 !important;
-        background: #161616 !important;
-        border: 1px solid #222 !important;
+        background: linear-gradient(180deg, rgba(32,32,32,.96), rgba(17,17,17,.96)) !important;
+        border: 1px solid rgba(255,90,31,.28) !important;
         border-radius: 999px !important;
-        padding: 6px 6px 6px 12px !important;
+        padding: 6px 6px 6px 16px !important;
+        box-shadow:
+          0 2px 12px rgba(0,0,0,.5),
+          inset 0 1px 0 rgba(255,255,255,.07) !important;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease !important;
+        position: relative !important;
+        overflow: hidden !important;
+      }
+      /* filete neon no topo da pill */
+      #root header div[class*="max-w-[560px]"]::before {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        left: 14% !important;
+        right: 14% !important;
+        height: 1px !important;
+        background: linear-gradient(90deg, transparent, rgba(255,122,40,.85), transparent) !important;
+        pointer-events: none !important;
+      }
+      #root header div[class*="max-w-[560px]"]:focus-within {
+        border-color: rgba(255,90,31,.8) !important;
+        box-shadow:
+          0 2px 16px rgba(0,0,0,.55),
+          0 0 0 3px rgba(255,90,31,.16),
+          0 0 22px rgba(255,90,31,.38),
+          0 0 52px rgba(255,90,31,.16) !important;
+        transform: translateY(-1px);
       }
       #root header div[class*="max-w-[560px]"] svg {
-        color: #555 !important;
-        stroke: #555 !important;
+        color: #777 !important;
+        stroke: #777 !important;
         flex-shrink: 0 !important;
+        transition: color .2s ease, stroke .2s ease, filter .2s ease !important;
+      }
+      #root header div[class*="max-w-[560px]"]:focus-within svg {
+        color: #ff7a2b !important;
+        stroke: #ff7a2b !important;
+        filter: drop-shadow(0 0 6px rgba(255,90,31,.8));
       }
       #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
         flex: 1 1 auto !important;
@@ -122,41 +155,103 @@
         border: none !important;
         outline: none !important;
         color: #fff !important;
+        font-size: 13.5px !important;
+        font-weight: 500 !important;
+        letter-spacing: .01em !important;
       }
-      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
-      #root header div[class*="max-w-[560px]"] button:last-child {
-        flex-shrink: 0 !important;
-        width: 44px !important;
-        height: 44px !important;
-        min-width: 44px !important;
-        padding: 0 !important;
-        font-size: 0 !important;
-        letter-spacing: 0 !important;
-        color: transparent !important;
-        border: none !important;
+      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder {
+        color: #6b6b6b !important;
+        font-weight: 400 !important;
+      }
+      /* botão limpar (✕) */
+      #root header div[class*="max-w-[560px]"] button:not(:last-child) {
+        width: 26px !important;
+        height: 26px !important;
+        min-width: 26px !important;
         border-radius: 50% !important;
-        background: #ff5c00 !important;
-        box-shadow:
-          0 0 0 1px rgba(255,92,0,0.2) inset,
-          0 8px 24px rgba(0,0,0,0.4),
-          0 0 20px rgba(255,92,0,0.55),
-          0 0 40px rgba(255,92,0,0.25) !important;
-        position: relative !important;
-        cursor: pointer !important;
-      }
-      #root header div[class*="max-w-[560px]"] button:last-child::after {
-        content: "⌕" !important;
-        position: absolute !important;
-        inset: 0 !important;
         display: flex !important;
         align-items: center !important;
         justify-content: center !important;
-        color: #fff !important;
-        font-size: 19px !important;
-        line-height: 1 !important;
-        transform: translateY(-1px) !important;
+        background: rgba(255,255,255,.06) !important;
+        border: 1px solid rgba(255,255,255,.08) !important;
+        transition: all .2s ease !important;
       }
-    }
+      #root header div[class*="max-w-[560px]"] button:not(:last-child):hover {
+        background: rgba(255,90,31,.2) !important;
+        border-color: rgba(255,90,31,.4) !important;
+      }
+      /* botão PROCURAR — desktop: pill com gradiente neon */
+      #root header div[class*="max-w-[560px]"] button:last-child {
+        flex-shrink: 0 !important;
+        border: none !important;
+        border-radius: 999px !important;
+        background: linear-gradient(135deg, #ff5a1f 0%, #ff7a18 55%, #ff9a2e 100%) !important;
+        color: #fff !important;
+        font-weight: 800 !important;
+        font-size: 11px !important;
+        letter-spacing: .14em !important;
+        padding: 10px 22px !important;
+        cursor: pointer !important;
+        position: relative !important;
+        box-shadow:
+          0 4px 14px rgba(255,90,31,.4),
+          0 0 18px rgba(255,90,31,.35),
+          inset 0 1px 0 rgba(255,255,255,.25) !important;
+        transition: filter .2s ease, transform .15s ease, box-shadow .25s ease !important;
+      }
+      #root header div[class*="max-w-[560px]"] button:last-child:hover {
+        filter: brightness(1.08);
+        box-shadow:
+          0 4px 18px rgba(255,90,31,.5),
+          0 0 26px rgba(255,90,31,.55),
+          0 0 60px rgba(255,90,31,.2),
+          inset 0 1px 0 rgba(255,255,255,.3) !important;
+        transform: translateY(-1px);
+      }
+      #root header div[class*="max-w-[560px]"] button:last-child:active {
+        transform: translateY(0) scale(.97);
+      }
+      @media (max-width: 767px) {
+        #root header div[class*="max-w-[560px]"] {
+          max-width: none !important;
+          padding: 5px 5px 5px 12px !important;
+          gap: 6px !important;
+        }
+        #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+          font-size: 16px !important; /* iOS: evita zoom automático */
+        }
+        /* mobile: botão vira círculo neon com lupa */
+        #root header div[class*="max-w-[560px]"] button:last-child {
+          width: 44px !important;
+          height: 44px !important;
+          min-width: 44px !important;
+          padding: 0 !important;
+          font-size: 0 !important;
+          letter-spacing: 0 !important;
+          color: transparent !important;
+          border-radius: 50% !important;
+          background: linear-gradient(135deg, #ff5a1f, #ff8a1e) !important;
+          box-shadow:
+            0 8px 24px rgba(0,0,0,.4),
+            0 0 20px rgba(255,92,0,.6),
+            0 0 44px rgba(255,92,0,.28),
+            inset 0 1px 0 rgba(255,255,255,.3) !important;
+        }
+        #root header div[class*="max-w-[560px]"] button:last-child::after {
+          content: "⌕" !important;
+          position: absolute !important;
+          inset: 0 !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          color: #fff !important;
+          font-size: 20px !important;
+          font-weight: 700 !important;
+          line-height: 1 !important;
+          transform: translateY(-1px) !important;
+          text-shadow: 0 1px 4px rgba(0,0,0,.4);
+        }
+      }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
     #root [class*="pb-24"] { padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important; }
 
