@@ -95,50 +95,58 @@
         min-height: 74px;
         padding-top: env(safe-area-inset-top, 0px);
       }
-      /* SEARCH BAR pill igual — só o botão com estilo floating laranja (mock 03) */
+      /* SEARCH como na imagem: fechado = só o círculo laranja; ao clicar expande a pill.
+         Lógica intacta: mesmos elementos/handlers, sem position:fixed, sem mover DOM. */
       #root header div[class*="max-w-[560px]"] {
         display: flex !important;
         align-items: center !important;
-        gap: 6px !important;
-        width: 100% !important;
+        justify-content: center !important;
+        gap: 0 !important;
+        width: auto !important;
         max-width: none !important;
         min-width: 0 !important;
-        background: #161616 !important;
-        border: 1px solid #222 !important;
+        background: transparent !important;
+        border: 1px solid transparent !important;
         border-radius: 999px !important;
-        padding: 6px 6px 6px 12px !important;
+        padding: 6px !important;
+        transition: all .25s ease !important;
       }
-      /* icon lupa original (o destaque laranja vai no botão) */
+      /* icon lupa original escondido quando fechado */
       #root header div[class*="max-w-[560px]"] svg {
-        color: #555 !important;
-        stroke: #555 !important;
-        flex-shrink: 0 !important;
+        display: none !important;
       }
+      /* input existe mas colapsado (largura 0) — continua focável ao abrir */
       #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
-        flex: 1 1 auto !important;
+        flex: 0 0 auto !important;
+        width: 0 !important;
         min-width: 0 !important;
-        width: auto !important;
+        max-width: 0 !important;
+        opacity: 0 !important;
+        padding: 0 !important;
         background: transparent !important;
         border: none !important;
         outline: none !important;
         color: #fff !important;
+        pointer-events: none !important;
+        transition: all .25s ease !important;
       }
       #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
-      /* botão = floating icon laranja com glow (só visual; o elemento e o handler ficam iguais) */
+      /* botão = floating icon laranja com glow (elemento e handler originais) */
       #root header div[class*="max-w-[560px]"] button:last-child {
         flex-shrink: 0 !important;
-        width: 44px !important;
-        height: 44px !important;
-        min-width: 44px !important;
+        width: 52px !important;
+        height: 52px !important;
+        min-width: 52px !important;
         padding: 0 !important;
         font-size: 0 !important;
         letter-spacing: 0 !important;
         color: transparent !important;
-        border: none !important;
+        border: 1px solid rgba(255,255,255,.18) !important;
         border-radius: 50% !important;
         background: radial-gradient(circle at 50% 35%, #ff7a3d 0%, #ff5a1f 55%, #e64a10 100%) !important;
-        box-shadow: 0 0 16px rgba(255,90,31,.55), 0 0 34px rgba(255,90,31,.28), 0 4px 14px rgba(0,0,0,.45) !important;
+        box-shadow: 0 0 16px rgba(255,90,31,.55), 0 0 38px rgba(255,90,31,.30), 0 4px 14px rgba(0,0,0,.45) !important;
         position: relative !important;
+        cursor: pointer !important;
       }
       #root header div[class*="max-w-[560px]"] button:last-child::after {
         content: "⌕" !important;
@@ -148,9 +156,49 @@
         align-items: center !important;
         justify-content: center !important;
         color: #fff !important;
-        font-size: 19px !important;
+        font-size: 21px !important;
         line-height: 1 !important;
         transform: translateY(-1px) !important;
+      }
+      /* ABERTO: pill completa por baixo do header, header acima do blur */
+      body.toc-search-open #root header { z-index: 70 !important; }
+      body.toc-search-open::after {
+        content: "" !important;
+        position: fixed !important;
+        inset: 0 !important;
+        background: rgba(0,0,0,.6) !important;
+        backdrop-filter: blur(8px) !important;
+        -webkit-backdrop-filter: blur(8px) !important;
+        z-index: 60 !important;
+      }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] {
+        gap: 6px !important;
+        width: 100% !important;
+        background: #222 !important;
+        border: 1px solid #333 !important;
+        padding: 6px 6px 6px 12px !important;
+        box-shadow: 0 8px 30px rgba(0,0,0,.6) !important;
+      }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] svg {
+        display: block !important;
+        color: #555 !important;
+        stroke: #555 !important;
+        flex-shrink: 0 !important;
+      }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+        flex: 1 1 auto !important;
+        width: auto !important;
+        max-width: none !important;
+        opacity: 1 !important;
+        pointer-events: auto !important;
+      }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] button:last-child {
+        width: 44px !important;
+        height: 44px !important;
+        min-width: 44px !important;
+      }
+      body.toc-search-open #root header div[class*="max-w-[560px]"] button:last-child::after {
+        font-size: 19px !important;
       }
     }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
@@ -273,6 +321,34 @@
   <script src="bundle.js?v=22" defer></script>
   <script src="links.js?v=6" defer></script>
   <script src="player-bridge.js?v=100" defer></script>
+  <script>
+    /* SEARCH mobile: o botão laranja (elemento original) abre/fecha a pill.
+       Só alterna classe + foco — sem criar/remover/mover DOM, sem fixed. */
+    (function () {
+      function input() {
+        try { return document.querySelector('#root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]'); } catch (e) { return null; }
+      }
+      function open() {
+        try {
+          document.body.classList.add('toc-search-open');
+          setTimeout(function () { try { var i = input(); if (i) i.focus({ preventScroll: true }); } catch (e) { try { input().focus(); } catch (e2) {} } }, 120);
+        } catch (e) {}
+      }
+      function close() { try { document.body.classList.remove('toc-search-open'); } catch (e) {} }
+      document.addEventListener('click', function (e) {
+        if (window.innerWidth >= 768) return;
+        var t = null;
+        try { t = e.target && e.target.closest ? e.target.closest('#root header div[class*="max-w-[560px]"]') : null; } catch (ee) {}
+        if (!document.body.classList.contains('toc-search-open')) {
+          if (t) { try { e.stopPropagation(); } catch (ee) {} open(); }
+          return;
+        }
+        if (!t) close();
+      }, true);
+      document.addEventListener('keydown', function (e) { if (e && e.key === 'Escape') close(); });
+      window.addEventListener('resize', function () { if (window.innerWidth >= 768) close(); });
+    })();
+  </script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
