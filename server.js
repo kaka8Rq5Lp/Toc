@@ -42,14 +42,15 @@ function json(res, obj, status, req) {
   res.end(out);
 }
 function ytDlpBin() { try { if (fs.existsSync(YTDLP)) return YTDLP; } catch (e) {} return 'yt-dlp'; }
-/* player_client: web/tv default falha em datacenter (Render) — android/mweb/web_safari funcionam */
-const YT_CLIENTS = ['android', 'mweb', 'web_safari', 'web_embedded', 'android_vr'];
+/* datacenter (Render): web/tv default é bloqueado; android_vr costuma passar — 2 clientes, timeout curto p/ caber no proxy */
+const YT_CLIENTS = ['android_vr', 'mweb'];
+const YT_MS = 14000;
 function ytClientArgs(client) {
   return ['--extractor-args', 'youtube:player_client=' + client];
 }
 function ytRun(args, timeoutMs) {
   return new Promise((resolve) => {
-    execFile(ytDlpBin(), args, { timeout: timeoutMs || 60000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(ytDlpBin(), args, { timeout: timeoutMs || YT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (err, stdout) => {
       if (err) { console.error('[yt-dlp]', err.message); return resolve({ ok: false, lines: [] }); }
       resolve({ ok: true, lines: String(stdout || '').split('\n').map((l) => l.trim()).filter(Boolean) });
     });
@@ -57,7 +58,7 @@ function ytRun(args, timeoutMs) {
 }
 async function ytResolve(args, timeoutMs) {
   for (const c of YT_CLIENTS) {
-    const r = await ytRun(ytClientArgs(c).concat(args), timeoutMs);
+    const r = await ytRun(ytClientArgs(c).concat(args), timeoutMs || YT_MS);
     if (r.ok && r.lines.length) return r.lines[0] || '';
   }
   return '';
@@ -65,16 +66,37 @@ async function ytResolve(args, timeoutMs) {
 /* todas as linhas de output (p/ listar durações de vários resultados) */
 async function ytResolveLines(args, timeoutMs) {
   for (const c of YT_CLIENTS) {
-    const r = await ytRun(ytClientArgs(c).concat(args), timeoutMs);
+    const r = await ytRun(ytClientArgs(c).concat(args), timeoutMs || YT_MS);
     if (r.ok && r.lines.length) return r.lines;
   }
   return [];
 }
+/* fallback quando yt-dlp é bloqueado no datacenter: instâncias Invidious públicas */
+const INV_HOSTS = ['invidious.f5.si', 'yt.chocolatemoo53.com', 'invidious.tiekoetter.com', 'inv.nadeko.net'];
+async function invideoStream(videoId) {
+  if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
+  for (const host of INV_HOSTS) {
+    try {
+      const r = await fetch('https://' + host + '/api/v1/videos/' + videoId, { signal: AbortSignal.timeout(9000) });
+      if (!r.ok) continue;
+      const d = await r.json();
+      const audios = (d.adaptiveFormats || []).filter((f) => /^audio\//.test(f.type || '') && f.url);
+      if (!audios.length) continue;
+      audios.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+      if (audios[0].url) return audios[0].url;
+    } catch (e) { /* instância morta — próxima */ }
+  }
+  return '';
+}
+function ytIdFromUrl(u) {
+  const m = /[?&]v=([A-Za-z0-9_-]{6,})/.exec(u || '') || /youtu\.be\/([A-Za-z0-9_-]{6,})/.exec(u || '');
+  return m ? m[1] : '';
+}
 /* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada (evita versões com intro longa/outro) */
 async function pickYoutubeByDuration(query, expectDur) {
-  const FMT = 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best';
   try {
-    const rows = await ytResolveLines(['--no-playlist', '--no-warnings', '--geo-bypass', '--print', '%(duration)s|%(id)s', 'ytsearch5:' + query], 60000);
+    /* --flat-playlist: só lista (não extrai player) — não estoura timeout no Render */
+    const rows = await ytResolveLines(['--flat-playlist', '--no-playlist', '--no-warnings', '--print', '%(duration)s|%(id)s', 'ytsearch5:' + query], YT_MS);
     const cands = rows.map((r) => {
       const m = /^([\d.]+|NA)\|([A-Za-z0-9_-]{6,})$/.exec(r);
       if (!m) return null;
@@ -87,8 +109,10 @@ async function pickYoutubeByDuration(query, expectDur) {
       return da - db;
     });
     const win = cands[0];
-    const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '--geo-bypass', '-g', 'https://www.youtube.com/watch?v=' + win.id]);
+    const FMT = 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best';
+    const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '-g', 'https://www.youtube.com/watch?v=' + win.id], YT_MS);
     if (direct) return direct;
+    return await invideoStream(win.id);
   } catch (e) { console.error('[yt-pick]', e.message); }
   return '';
 }

@@ -1798,7 +1798,7 @@
   }
   /* LOGO: banner toc_slogan_5.png no header da sidebar, SEM o texto branco "TOC".
      O header é renderizado pelo bundle React (sem src), por isso força-se via DOM. */
-  var LOGO_SRC = 'toc_slogan_5.png';
+  var LOGO_SRC = '/toc_slogan_5.png';
   var _logoLast = 0;
   function ensureHeaderLogo() {
     try {
@@ -1843,6 +1843,33 @@
         banner.style.objectFit = 'contain';
         banner.style.objectPosition = 'left center';
         banner.style.borderRadius = '8px';
+      } catch (e) {}
+      /* MOBILE: o aside é hidden md:flex (display:none) → mostra mini logo no header */
+      try {
+        var root2 = rootEl();
+        if (root2) {
+          var header = root2.querySelector('header');
+          if (header) {
+            var isMobile2 = window.innerWidth < 768;
+            var mlogo = header.querySelector('img[data-toc-logo-mobile]');
+            if (isMobile2) {
+              if (!mlogo) {
+                mlogo = document.createElement('img');
+                mlogo.setAttribute('data-toc-logo-mobile', '1');
+                mlogo.src = LOGO_SRC;
+                mlogo.alt = 'TOC';
+                header.insertBefore(mlogo, header.firstChild);
+              }
+              mlogo.style.display = 'block';
+              mlogo.style.width = '38px';
+              mlogo.style.height = '38px';
+              mlogo.style.minWidth = '38px';
+              mlogo.style.objectFit = 'contain';
+              mlogo.style.borderRadius = '8px';
+              mlogo.style.flexShrink = '0';
+            } else if (mlogo) { mlogo.style.display = 'none'; }
+          }
+        }
       } catch (e) {}
     } catch (e) {}
   }

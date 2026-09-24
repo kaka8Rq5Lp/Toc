@@ -13,9 +13,9 @@
   <meta property="og:title" content="TOC — Música Local & Offline">
   <meta property="og:description" content="Biblioteca local, favoritos, playlists e letras sincronizadas.">
   <meta property="og:type" content="website">
-  <meta property="og:image" content="toc_slogan_5.png">
-  <link rel="icon" type="image/png" href="toc_slogan_5.png">
-  <link rel="apple-touch-icon" href="toc_slogan_5.png">
+  <meta property="og:image" content="/toc_slogan_5.png">
+  <link rel="icon" type="image/png" href="/toc_slogan_5.png">
+  <link rel="apple-touch-icon" href="/toc_slogan_5.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css?v=3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -95,6 +95,40 @@
         min-height: 74px;
         padding-top: env(safe-area-inset-top, 0px);
       }
+      /* SEARCH BAR estilo do print — só mobile */
+      #root header div[class*="max-w-[560px]"] {
+        display: flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        width: 100% !important;
+        max-width: none !important;
+        min-width: 0 !important;
+        background: #161616 !important;
+        border: 1px solid #222 !important;
+        border-radius: 999px !important;
+        padding: 6px 6px 6px 12px !important;
+      }
+      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"] {
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        width: auto !important;
+        background: transparent !important;
+        border: none !important;
+        outline: none !important;
+        color: #fff !important;
+      }
+      #root header div[class*="max-w-[560px]"] input[placeholder*="Procurar"]::placeholder { color: #555 !important; }
+      #root header div[class*="max-w-[560px]"] button:last-child {
+        flex-shrink: 0 !important;
+        background: #ff5a1f !important;
+        color: #fff !important;
+        border-radius: 999px !important;
+        padding: 8px 14px !important;
+        font-size: 10px !important;
+        font-weight: 900 !important;
+        letter-spacing: .14em !important;
+        border: none !important;
+      }
     }
     #root [class*="pb-28"] { padding-bottom: calc(176px + env(safe-area-inset-bottom, 0px)) !important; }
     #root [class*="pb-24"] { padding-bottom: calc(160px + env(safe-area-inset-bottom, 0px)) !important; }
@@ -127,13 +161,13 @@
     #root button { transition: all .15s ease; }
     #root [class*="cursor-pointer"]:hover { transition: all .15s ease; }
 
-    /* --- SEARCH BAR: Spotify-style (16px só no mobile p/ iOS; desktop 14px) --- */
-    @media (min-width: 768px) {
-      #root input[placeholder*="Procurar"] { font-size: 14px !important; }
-    }
-    #root input[placeholder*="Procurar"]::placeholder { color: #666 !important; }
-    #root [class*="focus-within:border-"][class*="focus-within:shadow-"] {
-      transition: border-color .2s ease, box-shadow .2s ease !important;
+    /* --- SEARCH BAR: só telemóveis --- */
+    @media (max-width: 767px) {
+      #root input[placeholder*="Procurar"] { font-size: 16px !important; }
+      #root input[placeholder*="Procurar"]::placeholder { color: #666 !important; }
+      #root [class*="focus-within:border-"][class*="focus-within:shadow-"] {
+        transition: border-color .2s ease, box-shadow .2s ease !important;
+      }
     }
 
     /* --- CARDS: subtle hover like Spotify --- */
@@ -194,6 +228,11 @@
     }
     /* neon fixo no banner da sidebar (injetado pelo bridge) */
     img[data-toc-logo] { animation: neon 1.8s ease-in-out infinite alternate; border-radius: 8px; }
+    /* logo mobile no header: escondido no desktop */
+    img[data-toc-logo-mobile] { display: none; animation: neon 1.8s ease-in-out infinite alternate; }
+    @media (max-width: 767px) {
+      img[data-toc-logo-mobile] { display: block !important; }
+    }
 
     /* --- SKELETON LOADING: subtle shimmer --- */
     @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
@@ -201,7 +240,7 @@
   </style>
 </head>
 <body>
-  <div id="boot" aria-hidden="true"><img class="logo" src="toc_slogan_5.png" alt="TOC"></div>
+  <div id="boot" aria-hidden="true"><img class="logo" src="/toc_slogan_5.png" alt="TOC"></div>
   <div id="root"></div>
   <noscript><div style="padding:40px;text-align:center;font-family:sans-serif">O TOC precisa de JavaScript ativo para funcionar.</div></noscript>
   <script>
@@ -210,7 +249,7 @@
   </script>
   <script src="bundle.js?v=22" defer></script>
   <script src="links.js?v=6" defer></script>
-  <script src="player-bridge.js?v=98" defer></script>
+  <script src="player-bridge.js?v=99" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
