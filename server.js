@@ -92,46 +92,49 @@ function ytIdFromUrl(u) {
   const m = /[?&]v=([A-Za-z0-9_-]{6,})/.exec(u || '') || /youtu\.be\/([A-Za-z0-9_-]{6,})/.exec(u || '');
   return m ? m[1] : '';
 }
-/* Innertube ANDROID_VR: HTTP puro (funciona em datacenter onde yt-dlp leva 403 no player) */
+/* Innertube: tenta vários clients (ANDROID_VR e IOS passam onde yt-dlp/WEB levam bot-check) */
+const IT_CLIENTS = [
+  { name: 'ANDROID_VR', ver: '1.60.19', ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; VR)', extra: { androidSdkVersion: 30 } },
+  { name: 'IOS', ver: '19.09.3', ua: 'com.google.ios.youtube/19.09.3 (iPhone14,3; U; CPU OS 17_5 like Mac OS X)', extra: { deviceMake: 'Apple', deviceModel: 'iPhone14,3', osName: 'iOS', osVersion: '17.5.1' } },
+  { name: 'TVHTML5', ver: '7.20250312.18.00', ua: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version', extra: {} },
+];
 async function innertubeStream(videoId) {
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
-  try {
-    const body = JSON.stringify({
-      context: { client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', androidSdkVersion: 30, hl: 'en', gl: 'US' } },
-      videoId, contentCheckOk: true, racyCheckOk: true,
-    });
-    const r = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; VR)',
-        'X-Goog-Api-Format-Version': '2',
-        Origin: 'https://www.youtube.com',
-      },
-      body, signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) return '';
-    const j = await r.json();
-    if (!j || !j.streamingData) return '';
-    const audios = (j.streamingData.adaptiveFormats || []).filter((f) => /^audio\//.test(f.mimeType || '') && f.url);
-    if (audios.length) {
-      const mp4 = audios.filter((f) => (f.mimeType || '').includes('mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-      const pick = mp4[0] || audios.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-      if (pick && pick.url) return pick.url;
-    }
-    const muxed = (j.streamingData.formats || []).filter((f) => f.url && /audio|mp4/.test(f.mimeType || ''));
-    if (muxed.length) return muxed[0].url;
-  } catch (e) { console.error('[innertube]', e.message); }
+  for (const c of IT_CLIENTS) {
+    try {
+      const body = JSON.stringify({
+        context: { client: Object.assign({ clientName: c.name, clientVersion: c.ver, hl: 'en', gl: 'US' }, c.extra) },
+        videoId, contentCheckOk: true, racyCheckOk: true,
+      });
+      const r = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-Goog-Api-Format-Version': '2', Origin: 'https://www.youtube.com' },
+        body, signal: AbortSignal.timeout(7000),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      if (!j || !j.streamingData) continue;
+      const audios = (j.streamingData.adaptiveFormats || []).filter((f) => /^audio\//.test(f.mimeType || '') && f.url);
+      if (audios.length) {
+        const mp4 = audios.filter((f) => (f.mimeType || '').includes('mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+        const pick = mp4[0] || audios.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+        if (pick && pick.url) return pick.url;
+      }
+      const muxed = (j.streamingData.formats || []).filter((f) => f.url && /audio|mp4/.test(f.mimeType || ''));
+      if (muxed.length) return muxed[0].url;
+    } catch (e) { console.error('[innertube:' + c.name + ']', e.message); }
+  }
   return '';
 }
-/* cadeia de resolução: innertube (rápido, datacenter-friendly) → yt-dlp → invidious */
+/* cadeia de resolução: innertube multi-client → (yt-dlp só se local) → invidious curto */
 async function resolveYoutubeStream(videoId) {
   if (!videoId) return '';
   const it = await innertubeStream(videoId);
   if (it) return it;
-  const direct = await ytResolve(['-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best', '--no-playlist', '--no-warnings', '-g', 'https://www.youtube.com/watch?v=' + videoId], YT_MS);
-  if (direct) return direct;
-  return await invideoStream(videoId);
+  /* yt-dlp -g falha sempre no datacenter; só tenta se innertube devolveu vazio depressa */
+  const direct = await ytRun(ytClientArgs(YT_CLIENTS[0]).concat(['-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best', '--no-playlist', '--no-warnings', '-g', 'https://www.youtube.com/watch?v=' + videoId]), 8000);
+  if (direct.ok && direct.lines.length) return direct.lines[0] || '';
+  return '';
 }
 /* busca Innertube WEB: não extrai player (passa no datacenter onde yt-dlp search leva 403) */
 async function innertubeSearch(q, limit) {
@@ -177,24 +180,20 @@ async function innertubeSearch(q, limit) {
     return out;
   } catch (e) { console.error('[innertube-search]', e.message); return []; }
 }
-/* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada (evita versões com intro longa/outro) */
+/* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada; se o 1º falhar, tenta o seguinte */
 async function pickYoutubeByDuration(query, expectDur) {
   try {
     const cands = await innertubeSearch(query, 6);
-    if (!cands.length) {
-      const rows = await ytResolveLines(['--flat-playlist', '--no-playlist', '--no-warnings', '--print', '%(duration)s|%(id)s', 'ytsearch5:' + query], YT_MS);
-      for (const r of rows) {
-        const m = /^([\d.]+|NA)\|([A-Za-z0-9_-]{6,})$/.exec(r);
-        if (m) cands.push({ id: m[2], dur: m[1] === 'NA' ? 0 : parseFloat(m[1]), title: '', uploader: '' });
-      }
-    }
     if (!cands.length) return '';
     cands.sort((a, b) => {
       const da = a.dur > 0 ? Math.abs(a.dur - expectDur) : 1e9;
       const db = b.dur > 0 ? Math.abs(b.dur - expectDur) : 1e9;
       return da - db;
     });
-    return await resolveYoutubeStream(cands[0].id);
+    for (const c of cands.slice(0, 3)) {
+      const s = await resolveYoutubeStream(c.id);
+      if (s) return s;
+    }
   } catch (e) { console.error('[yt-pick]', e.message); }
   return '';
 }
@@ -472,13 +471,17 @@ async function handleApi(req, res, url, p) {
       if (direct) return ok(direct);
     }
     if (query || original) {
+      /* já tentámos pick (top-3); fallback: 1º hit innertube sem filter de duração */
       if (expectDur > 0) {
         const picked = await pickYoutubeByDuration(query || original, expectDur);
         if (picked) return ok(picked);
+      } else {
+        const hits = await innertubeSearch(query || original, 3);
+        for (const h of hits) {
+          const direct = await resolveYoutubeStream(h.id);
+          if (direct) return ok(direct);
+        }
       }
-      const hits = await innertubeSearch(query || original, 1);
-      const direct = hits.length ? await resolveYoutubeStream(hits[0].id) : '';
-      if (direct) return ok(direct);
       console.error('[stream] sem resultado YouTube para:', query || original);
     }
     /* nunca devolver watch URL do YouTube como stream (o browser não toca HTML) */
