@@ -230,7 +230,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 98; /* layout periódico + seek cola na hora */
+  window.  tocBridgeV = 100; /* layout periódico + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
     now = { title: title || '?', artist: artist || '', cover: cover || 'toc_slogan_5.png' };

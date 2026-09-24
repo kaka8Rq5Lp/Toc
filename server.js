@@ -92,6 +92,47 @@ function ytIdFromUrl(u) {
   const m = /[?&]v=([A-Za-z0-9_-]{6,})/.exec(u || '') || /youtu\.be\/([A-Za-z0-9_-]{6,})/.exec(u || '');
   return m ? m[1] : '';
 }
+/* Innertube ANDROID_VR: HTTP puro (funciona em datacenter onde yt-dlp leva 403 no player) */
+async function innertubeStream(videoId) {
+  if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
+  try {
+    const body = JSON.stringify({
+      context: { client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', androidSdkVersion: 30, hl: 'en', gl: 'US' } },
+      videoId, contentCheckOk: true, racyCheckOk: true,
+    });
+    const r = await fetch('https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; VR)',
+        'X-Goog-Api-Format-Version': '2',
+        Origin: 'https://www.youtube.com',
+      },
+      body, signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) return '';
+    const j = await r.json();
+    if (!j || !j.streamingData) return '';
+    const audios = (j.streamingData.adaptiveFormats || []).filter((f) => /^audio\//.test(f.mimeType || '') && f.url);
+    if (audios.length) {
+      const mp4 = audios.filter((f) => (f.mimeType || '').includes('mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      const pick = mp4[0] || audios.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+      if (pick && pick.url) return pick.url;
+    }
+    const muxed = (j.streamingData.formats || []).filter((f) => f.url && /audio|mp4/.test(f.mimeType || ''));
+    if (muxed.length) return muxed[0].url;
+  } catch (e) { console.error('[innertube]', e.message); }
+  return '';
+}
+/* cadeia de resolução: innertube (rápido, datacenter-friendly) → yt-dlp → invidious */
+async function resolveYoutubeStream(videoId) {
+  if (!videoId) return '';
+  const it = await innertubeStream(videoId);
+  if (it) return it;
+  const direct = await ytResolve(['-f', 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best', '--no-playlist', '--no-warnings', '-g', 'https://www.youtube.com/watch?v=' + videoId], YT_MS);
+  if (direct) return direct;
+  return await invideoStream(videoId);
+}
 /* escolhe o vídeo YouTube cuja duração mais se aproxima da esperada (evita versões com intro longa/outro) */
 async function pickYoutubeByDuration(query, expectDur) {
   try {
@@ -108,11 +149,7 @@ async function pickYoutubeByDuration(query, expectDur) {
       const db = b.dur > 0 ? Math.abs(b.dur - expectDur) : 1e9;
       return da - db;
     });
-    const win = cands[0];
-    const FMT = 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best';
-    const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '-g', 'https://www.youtube.com/watch?v=' + win.id], YT_MS);
-    if (direct) return direct;
-    return await invideoStream(win.id);
+    return await resolveYoutubeStream(cands[0].id);
   } catch (e) { console.error('[yt-pick]', e.message); }
   return '';
 }
@@ -162,7 +199,7 @@ function archTitleHit(title, q) {
 async function searchYoutube(q, limit) {
   try {
     const n = Math.min(Math.max(limit || 5, 1), 8);
-    const rows = await ytResolveLines(['--no-playlist', '--flat-playlist', '--no-warnings', '--print', '%(title)s|%(uploader)s|%(duration)s|%(id)s', 'ytsearch' + n + ':' + q], 45000);
+    const rows = await ytResolveLines(['--no-playlist', '--flat-playlist', '--no-warnings', '--print', '%(title)s|%(uploader)s|%(duration)s|%(id)s', 'ytsearch' + n + ':' + q], YT_MS);
     const out = [];
     for (const r of rows) {
       const parts = String(r).split('|');
@@ -398,26 +435,25 @@ async function handleApi(req, res, url, p) {
     if (!original && !title) return json(res, { error: 'URL vazio' }, 400);
     const isYt = /youtube\.com|youtu\.be/i.test(original);
     const query = (title + ' ' + artist).trim();
-    /* m4a primeiro: toca em todos os browsers (Safari/iOS não tocam webm/opus do bestaudio puro) */
-    const FMT = 'bestaudio[ext=m4a]/bestaudio[ext=mp4]/bestaudio/best';
+    const ok = (streamUrl) => json(res, { url: original, stream_url: streamUrl, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
     if (isYt && original) {
-      const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '--geo-bypass', '-g', original]);
-      if (direct) return json(res, { url: original, stream_url: direct, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+      const direct = await resolveYoutubeStream(ytIdFromUrl(original));
+      if (direct) return ok(direct);
     }
     if (query || original) {
-      /* com duração esperada: escolhe entre 5 resultados o vídeo com duração mais próxima
-         (evita versões com intro de 10s+, lives e outros uploads) */
       if (expectDur > 0) {
         const picked = await pickYoutubeByDuration(query || original, expectDur);
-        if (picked) return json(res, { url: original, stream_url: picked, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+        if (picked) return ok(picked);
       }
-      const direct = await ytResolve(['-f', FMT, '--no-playlist', '--no-warnings', '--geo-bypass', '-g', 'ytsearch1:' + (query || original)]);
-      if (direct) return json(res, { url: original, stream_url: direct, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+      const rows = await ytResolveLines(['--flat-playlist', '--no-playlist', '--no-warnings', '--print', '%(id)s', 'ytsearch1:' + (query || original)], YT_MS);
+      const id = rows.find((r) => /^[A-Za-z0-9_-]{6,}$/.test(r)) || '';
+      const direct = id ? await resolveYoutubeStream(id) : '';
+      if (direct) return ok(direct);
       console.error('[stream] sem resultado YouTube para:', query || original);
     }
     /* nunca devolver watch URL do YouTube como stream (o browser não toca HTML) */
-    const dead = /youtube\.com|youtu\.be/i.test(original) ? '' : original;
-    return json(res, { url: original, stream_url: dead, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
+    const dead = isYt ? '' : original;
+    return ok(dead);
   }
   if (p === '/api/proxy-audio') {
     const target = url.searchParams.get('url') || '';
