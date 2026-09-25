@@ -587,7 +587,7 @@
       try { SND.pause(); } catch (e2) {}
       demoResolving[d.id] = true;
       var myGen = playGen;
-      if (!demoToastDone) { demoToastDone = true; toast('A ligar áudio real do YouTube…'); }
+      if (!demoToastDone) { demoToastDone = true; toast('A ligar áudio…'); }
       resolveStream(d.title, d.artist, '').then(function (su) {
         demoResolving[d.id] = false;
         if (myGen !== playGen) return;
@@ -800,7 +800,7 @@
             },
             onError: function () {
               if (myGen !== playGen) return;
-              toast('YouTube não deixou tocar este vídeo — tenta outro resultado');
+              toast('Não deu para tocar — tenta outro resultado');
               ytStop(); paintBar();
             }
           }
@@ -815,7 +815,7 @@
       startYtClock();
     }).catch(function () {
       if (myGen !== playGen) return;
-      toast('Sem ligação ao YouTube — a tentar áudio pelo servidor…');
+      toast('A ligar… a tentar áudio pelo servidor…');
       ytOn = false;
       /* fallback: tenta o stream do servidor (?yt=1) */
       resolveStream(now.title, now.artist, 'https://www.youtube.com/watch?v=' + vid, ytDur || 0).then(function (su) {
@@ -823,7 +823,7 @@
         var src = proxify(su);
         if (src) { assignSrc(src, wkey); SND.play().catch(function () {}); }
         else toast('Sem áudio para esta faixa');
-      }).catch(function () { toast('Falha ao ligar ao YouTube'); });
+      }).catch(function () { toast('Falha ao ligar — tenta de novo'); });
       paintBar();
     });
   }
@@ -984,7 +984,6 @@
       /* música exacta: IFrame YouTube no browser do utilizador (não passa pelo Render) */
       lastDemoId = 0;
       if (myGen !== playGen) return;
-      toast('A tocar do YouTube…');
       ytPlay(ytVid, wkey, 0);
       return;
     }
@@ -1647,7 +1646,7 @@
     }
     /* Deezer (preview) e web: resolver SEMPRE a faixa completa — nunca guardar o preview de ~30s */
     if (r.source === 'youtube' || /youtube\.com|youtu\.be/i.test(r.original_url || r.url || '')) {
-      toast('YouTube não dá para guardar offline — mas toca aqui na hora');
+      toast('Não dá para guardar offline — mas toca aqui na hora');
       return;
     }
     toast('A buscar faixa completa…');
@@ -2245,13 +2244,10 @@
     if (sheetTab === 'web') {
       h += '<div style="font-size:11px;color:#666;margin-bottom:8px;">Busca real • "' + esc(lastQuery) + '" • 1 clique toca e guarda na Biblioteca • sem duplicar</div>';
       h += webResults.length ? webResults.map(function (r, ix) {
-        var isFull = /archive\.org/i.test(r.url || '') || r.source === 'internet_archive' || r.allow_offline || (r.source === 'youtube' && (r.duration || 0) >= 55);
-        var badge = isFull ? (r.source === 'youtube' ? 'YOUTUBE' : 'COMPLETA') : (r.source_label || 'Preview 30s');
-        var online = isFull ? 'DIRETA • INTEIRA' : 'PREVIEW 30s • toca p/ tentar completa';
         return '<div data-wr="' + ix + '" data-a="play-web" data-id="' + ix + '" title="Tocar" style="display:flex;align-items:center;gap:8px;background:#161616;border:1px solid #222;border-radius:12px;padding:8px 10px;margin-top:8px;cursor:pointer;">' +
           (r.thumbnail ? '<img src="' + r.thumbnail.replace(/"/g, '') + '" loading="lazy" style="width:42px;height:42px;border-radius:8px;object-fit:cover;flex-shrink:0;" onerror="this.style.display=\'none\'">' : '') +
           '<div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(r.title) + '</div>' +
-          '<div style="font-size:10px;color:#666;">' + esc(r.uploader || '') + ' • ' + esc(r.duration_str || '') + ' • ' + badge + ' • ' + online + '</div></div>' +
+          '<div style="font-size:10px;color:#666;">' + esc(r.uploader || '') + ' • ' + esc(r.duration_str || '') + '</div></div>' +
           btn('play-web', ix, '&#9654;', 'Tocar') +
           '<button data-a="save-web" data-id="' + ix + '" title="Adicionar à biblioteca" style="height:30px;border-radius:999px;background:#1e1e1e;border:1px solid #ff5a1f88;color:#ff5a1f;cursor:pointer;font-size:11px;font-weight:800;padding:0 10px;flex-shrink:0;">&#8681; Biblioteca</button>' +
           btn('menu-web', ix, '⋯', 'Mais opções') + '</div>';
@@ -2306,7 +2302,7 @@
           btn('add-pd', ix, '+', 'Adicionar a playlist') + btn('menu-pd', ix, '⋯', 'Mais opções') + '</div>';
       }).join('');
     } else {
-      h += '<div style="font-size:11px;color:#666;margin-bottom:8px;">Áudio real completo via YouTube • precisa de internet</div>';
+      h += '<div style="font-size:11px;color:#666;margin-bottom:8px;">Áudio real completo • precisa de internet</div>';
       h += DEMO.map(function (d) {
         return row(esc(d.title) + ' <span style="color:#777;font-weight:400;">— ' + esc(d.artist) + '</span>', 'DEMO • ONLINE', [
           btn('play-demo', d.id, '&#9654;', 'Tocar'),
