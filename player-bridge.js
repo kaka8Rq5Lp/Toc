@@ -723,6 +723,29 @@
       paintBar();
     } catch (e) {}
   }
+  /* relógio YT: só tempo/ecrã (nunca decide o que toca). Re-arrancável: se morrer
+     no 1º play, o evento PLAYING chama startYtClock() e o tempo volta a andar. */
+  function startYtClock() {
+      if (window.__ytClock) clearInterval(window.__ytClock);
+      window.__ytClock = setInterval(function () {
+        if (!ytOn || !ytPlayer || !ytPlayer.getCurrentTime) { clearInterval(window.__ytClock); window.__ytClock = null; return; }
+        try {
+          var c = ytPlayer.getCurrentTime() || 0;
+          var d = ytPlayer.getDuration() || ytDur || 0;
+          ytCur = c; if (d) ytDur = d;
+          ytSetState(ytCur, ytDur, ytPaused);
+          if (!ytPaused) {
+            var jumped = Math.abs(c - (window.__tocState._p || 0)) > 2;
+            window.__tocState._p = c;
+            var prev = window.tocLyricIndex;
+            updateLyricIndex();
+            if (jumped) { if (window.tocLyricIndex == null) { try { snapLyricTop(); } catch (eS) {} } else { try { snapLyricToIndex(); } catch (eS) {} } }
+            else if (window.tocLyricIndex !== prev) scrollLyricToIndex();
+          }
+          paintBar();
+        } catch (e) {}
+      }, 500);
+  }
   /* toca vídeo YouTube; gen invalida se o utilizador mudar de faixa a caminho */
   function ytPlay(vid, wkey, seekTo) {
     if (!vid) return;
@@ -759,7 +782,7 @@
                 if (d) ytDur = d;
                 ytCur = c;
                 var YTS = YT.PlayerState;
-                if (ev.data === YTS.PLAYING) { ytPaused = false; playReq = true; try { flushPendingLyrics(); } catch (x) {} }
+                if (ev.data === YTS.PLAYING) { ytPaused = false; playReq = true; try { startYtClock(); } catch (xC) {} try { flushPendingLyrics(); } catch (x) {} }
                 else if (ev.data === YTS.PAUSED) ytPaused = true;
                 else if (ev.data === YTS.BUFFERING) { /* mantém estado */ }
                 else if (ev.data === YTS.ENDED) { ytOnEnded(); return; }
@@ -786,25 +809,7 @@
         } catch (x) { try { ytPlayer.destroy(); ytPlayer = null; mkPlayer(); } catch (x2) {} }
       }
       /* relógio: __tocState/letras continuam a andar sem events */
-      if (window.__ytClock) clearInterval(window.__ytClock);
-      window.__ytClock = setInterval(function () {
-        if (!ytOn || !ytPlayer || !ytPlayer.getCurrentTime) { clearInterval(window.__ytClock); window.__ytClock = null; return; }
-        try {
-          var c = ytPlayer.getCurrentTime() || 0;
-          var d = ytPlayer.getDuration() || ytDur || 0;
-          ytCur = c; if (d) ytDur = d;
-          ytSetState(ytCur, ytDur, ytPaused);
-          if (!ytPaused) {
-            var jumped = Math.abs(c - (window.__tocState._p || 0)) > 2;
-            window.__tocState._p = c;
-            var prev = window.tocLyricIndex;
-            updateLyricIndex();
-            if (jumped) { if (window.tocLyricIndex == null) { try { snapLyricTop(); } catch (eS) {} } else { try { snapLyricToIndex(); } catch (eS) {} } }
-            else if (window.tocLyricIndex !== prev) scrollLyricToIndex();
-          }
-          paintBar();
-        } catch (e) {}
-      }, 500);
+      startYtClock();
     }).catch(function () {
       if (myGen !== playGen) return;
       toast('Sem ligação ao YouTube — a tentar áudio pelo servidor…');
@@ -2011,8 +2016,8 @@
         window.__tocNow.duration = dur || window.__tocNow.duration || 0;
       } catch (e0) {}
       var prevLyr = window.tocLyricIndex;
-      updateLyricIndex();
-      if (window.tocLyricIndex !== prevLyr) scrollLyricToIndex();
+      try { updateLyricIndex(); } catch (eLyr) {}
+      try { if (window.tocLyricIndex !== prevLyr) scrollLyricToIndex(); } catch (eLyr2) {}
       var ce = mbar.querySelector('#mb-cur'), du = mbar.querySelector('#mb-dur'), fi = mbar.querySelector('#mb-fill');
       if (ce && ce.textContent !== fmt(cur)) ce.textContent = fmt(cur);
       if (du && du.textContent !== fmt(dur)) du.textContent = fmt(dur);
