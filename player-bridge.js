@@ -4033,6 +4033,32 @@
   document.addEventListener('visibilitychange', function () { try { if (document.hidden) saveUIState(true); } catch (e) {} });
 
   /* ---------- arranque ---------- */
+  /* WIPE TOTAL one-time (pedido): apaga IndexedDB + chaves e recarrega limpo.
+     Corre ANTES de carregar qualquer coisa; com flag para não repetir. */
+  (function bootWipe() {
+    try {
+      var done = null;
+      try { done = localStorage.getItem('toc.wiped.v3'); } catch (e) {}
+      if (done) return;
+      try { localStorage.setItem('toc.wiped.v3', '1'); } catch (e) {}
+      try {
+        var ov = document.createElement('div');
+        ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0a0a0a;color:#fff;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif;font-weight:800;font-size:16px;';
+        ov.textContent = 'A zerar tudo…';
+        document.documentElement.appendChild(ov);
+      } catch (e) {}
+      ['toc.favs', 'toc.libfavs', 'toc.weblib.v1', 'toca.weblib.v1', 'toc.uiState', 'toc.recent', 'toc.hist', 'toca.playlists.v1', 'toc.covers', 'toc.durs', 'toca.weblib.migrated'].forEach(function (k) {
+        try { localStorage.removeItem(k); } catch (e) {}
+      });
+      var reloaded = false;
+      var go = function () { if (reloaded) return; reloaded = true; try { location.reload(); } catch (e) {} };
+      try {
+        var rq = indexedDB.deleteDatabase('toca');
+        rq.onsuccess = go; rq.onerror = go; rq.onblocked = go;
+      } catch (e) { go(); return; }
+      setTimeout(go, 2500);
+    } catch (e) {}
+  })();
   plsLoad();
   webLoad();
   loadHist();
