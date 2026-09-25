@@ -1,4 +1,4 @@
-/* TOC — servidor + API real (busca Archive/Jamendo/Deezer/iTunes, YouTube só opt-in ?yt=1, proxy áudio). Zero deps. */
+/* TOC — servidor + API real (busca YouTube exacta + Archive/Jamendo/Deezer/iTunes; YouTube toca via IFrame no cliente). Zero deps. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -172,7 +172,7 @@ async function innertubeSearch(q, limit) {
         'Content-Type': 'application/json',
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
       },
-      body, signal: AbortSignal.timeout(10000),
+      body, signal: AbortSignal.timeout(4500),
     });
     if (!r.ok) return [];
     const j = await r.json();
@@ -221,7 +221,7 @@ async function pickYoutubeByDuration(query, expectDur) {
 }
 async function searchDeezer(q, limit) {
   try {
-    const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=' + (limit || 10), { signal: AbortSignal.timeout(8000) });
+    const r = await fetch('https://api.deezer.com/search?q=' + encodeURIComponent(q) + '&limit=' + (limit || 10), { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return [];
     const d = await r.json();
     return (d.data || []).filter((x) => x.preview).map((x) => ({
@@ -248,7 +248,7 @@ async function searchJamendo(q, limit) {
       client_id: JAMENDO_ID, format: 'json', limit: String(Math.min(Math.max(limit || 6, 1), 12)),
       search: String(q || '').trim(), include: 'musicinfo',
     });
-    const r = await fetch('https://api.jamendo.com/v3.0/tracks/?' + p.toString(), { signal: AbortSignal.timeout(8000) });
+    const r = await fetch('https://api.jamendo.com/v3.0/tracks/?' + p.toString(), { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return [];
     const d = await r.json();
     const qraw = String(q || '').trim();
@@ -270,7 +270,7 @@ async function searchJamendo(q, limit) {
 async function searchItunes(q, limit) {
   try {
     const p = new URLSearchParams({ term: String(q || '').trim(), media: 'music', entity: 'song', limit: String(Math.min(Math.max(limit || 8, 1), 12)) });
-    const r = await fetch('https://itunes.apple.com/search?' + p.toString(), { signal: AbortSignal.timeout(8000) });
+    const r = await fetch('https://itunes.apple.com/search?' + p.toString(), { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return [];
     const d = await r.json();
     return ((d && d.results) || []).filter((x) => x && x.previewUrl).map((x) => {
@@ -394,7 +394,7 @@ async function searchArchive(q, limit) {
     p.set('q', '(title:(' + clean + ') OR creator:(' + clean + ')) AND mediatype:audio AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*) AND -collection:librivoxaudio AND -collection:audio_bookspoetry AND -collection:audio_books AND -subject:"audiobook" AND -subject:"poetry" AND -subject:"sermon" AND -subject:"lecture" AND -subject:"podcast" AND -subject:"interview"');
     ['identifier', 'title', 'creator', 'date', 'licenseurl'].forEach((f) => p.append('fl[]', f));
     p.set('sort[]', 'downloads desc'); p.set('rows', String((limit || 4) * 3)); p.set('page', '1'); p.set('output', 'json');
-    const r = await fetch('https://archive.org/advancedsearch.php?' + p.toString(), { signal: AbortSignal.timeout(10000) });
+    const r = await fetch('https://archive.org/advancedsearch.php?' + p.toString(), { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return [];
     const docs = ((((await r.json()).response) || {}).docs || []).filter((x) => archTitleHit(x.title || x.identifier || '', clean));
     const urls = await Promise.all(docs.slice(0, limit || 4).map((x) => pickArchiveAudio(x.identifier || '')));
@@ -581,13 +581,20 @@ async function handleApi(req, res, url, p) {
     if (!q) return json(res, { error: 'Query vazia' }, 400);
     const cached = searchCacheGet(q);
     if (cached) return json(res, { results: cached, cached: true }, 200, req);
-    /* RÁPIDO + LICENCIADO por defeito (tudo HTTPS simples, sem bot-check no Render).
-       YouTube só com ?yt=1 (opt-in, lento e sem licença). */
-    const jobs = [searchArchive(q, 3).catch(() => []), searchJamendo(q, 6).catch(() => []), searchDeezer(q, 8).catch(() => []), searchItunes(q, 8).catch(() => [])];
-    if (url.searchParams.get('yt') === '1') jobs.push(searchYoutube(q, 6).catch(() => []));
+    /* RÁPIDO + EXACTO: YouTube (música exacta via iframe no cliente) + licenciadas.
+       ?yt=0 desliga o YouTube (busca só licenciadas). */
+    /* teto 3s por fonte: a busca nunca demora mais que ~3s (a mais lenta é descartada) */
+    const cap = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r([]), ms || 3000))]);
+    const jobs = [
+      cap(searchArchive(q, 3).catch(() => [])),
+      cap(searchJamendo(q, 6).catch(() => [])),
+      cap(searchDeezer(q, 8).catch(() => [])),
+      cap(searchItunes(q, 8).catch(() => [])),
+    ];
+    if (url.searchParams.get('yt') !== '0') jobs.push(cap(searchYoutube(q, 6).catch(() => [])));
     const [archive, jamendo, deezer, itunes, youtube] = await Promise.all(jobs);
-    /* COMPLETAS primeiro (Archive livre + Jamendo), previews (Deezer + iTunes) depois */
-    const results = [...archive, ...jamendo, ...deezer, ...itunes, ...(youtube || [])];
+    /* EXACTO primeiro: YouTube (hits reais), depois completas livres, previews no fim */
+    const results = [...(youtube || []), ...archive, ...jamendo, ...deezer, ...itunes];
     searchCacheSet(q, results);
     return json(res, { results }, 200, req);
   }
@@ -608,7 +615,8 @@ async function handleApi(req, res, url, p) {
     /* SEM VOLTAS: URL licenciada toca direto, sem resolver nada */
     if (original && isDirectLicensed(original)) return ok(original);
     const isYt = /youtube\.com|youtu\.be/i.test(original);
-    /* YouTube só com opt-in ?yt=1 (lento, sem licença). Por defeito não há detours. */
+    /* Cliente toca YouTube via IFrame (não precisa de stream_url).
+       ?yt=1 tenta extrair stream directo (extra; falha às vezes no Render). */
     if (isYt && original) {
       if (url.searchParams.get('yt') === '1') {
         const direct = await resolveYoutubeStream(ytIdFromUrl(original));
