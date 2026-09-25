@@ -1779,6 +1779,163 @@
     });
   }
 
+  /* ---------- Biblioteca: remover vários (seleção múltipla) ----------
+     A vista Biblioteca é do React (re-render ~8x/s): checkboxes reinjetados
+     via MutationObserver, estado em bulkSel. Apaga no IndexedDB + limpa tudo. */
+  var bulkOn = false, bulkSel = {}, bulkObsOn = false;
+  function bulkIsLibH1() {
+    try {
+      var root = rootEl(); if (!root) return null;
+      var hs = root.querySelectorAll('h1');
+      for (var i = 0; i < hs.length; i++) {
+        if ((hs[i].textContent || '').trim() === 'Biblioteca') return hs[i];
+      }
+    } catch (e) {}
+    return null;
+  }
+  function bulkListEl(h1) {
+    try {
+      var el = h1;
+      for (var d = 0; d < 7 && el; d++) {
+        el = el.parentElement; if (!el) break;
+        if (el.querySelectorAll('div.group').length >= 1) return el;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function bulkLidFor(row, ix) {
+    try {
+      var rows = window.tocLibRows || [];
+      var t = row.textContent || '';
+      var ok = function (c) { return c && c.lid && t.indexOf(String(c.title).slice(0, 24)) !== -1; };
+      if (ok(rows[ix])) return rows[ix].lid;
+      for (var i = 0; i < rows.length; i++) if (ok(rows[i])) return rows[i].lid;
+    } catch (e) {}
+    return null;
+  }
+  function bulkPaint() {
+    try {
+      var h1 = bulkIsLibH1();
+      var bar = document.getElementById('toc-bulkbar');
+      if (!h1) {
+        if (bar && bar.parentElement) bar.parentElement.removeChild(bar);
+        if (bulkOn) { bulkOn = false; bulkSel = {}; }
+        return;
+      }
+      var list = bulkListEl(h1);
+      if (!list) return;
+      var n = Object.keys(bulkSel).length;
+      var sig = (bulkOn ? '1' : '0') + ':' + n;
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'toc-bulkbar';
+        bar.style.cssText = 'display:flex;gap:8px;align-items:center;margin:10px 0;';
+        list.insertBefore(bar, list.firstChild);
+      }
+      if (bar.dataset.sig !== sig) {
+        bar.dataset.sig = sig;
+        bar.innerHTML = '';
+        if (!bulkOn) {
+          var b0 = document.createElement('button');
+          b0.textContent = 'Selecionar vários';
+          b0.style.cssText = 'background:#1a1a1a;border:1px solid #2a2a2a;color:#999;font-size:11px;font-weight:800;border-radius:999px;padding:8px 16px;cursor:pointer;';
+          b0.onclick = function () { bulkOn = true; bulkSel = {}; try { bulkPaint(); } catch (e) {} };
+          bar.appendChild(b0);
+        } else {
+          var cb = document.createElement('span');
+          cb.textContent = n ? n + ' selecionado(s)' : 'Toca nas caixas para selecionar';
+          cb.style.cssText = 'font-size:11px;color:#888;flex:1;';
+          bar.appendChild(cb);
+          var mk = function (label, css, fn) {
+            var b = document.createElement('button');
+            b.textContent = label; b.style.cssText = css; b.onclick = fn; bar.appendChild(b);
+          };
+          mk('Remover (' + n + ')', 'background:#a00;border:none;color:#fff;font-size:11px;font-weight:800;border-radius:999px;padding:8px 16px;cursor:pointer;opacity:' + (n ? '1' : '.4') + ';', function () { bulkDeleteSelected(); });
+          mk('Cancelar', 'background:#1a1a1a;border:1px solid #2a2a2a;color:#999;font-size:11px;font-weight:800;border-radius:999px;padding:8px 16px;cursor:pointer;', function () { bulkOn = false; bulkSel = {}; try { bulkPaint(); } catch (e) {} });
+        }
+      }
+      if (!bulkOn) {
+        var olds = list.querySelectorAll('label[data-bulk-lab]');
+        for (var r = 0; r < olds.length; r++) { try { olds[r].parentElement.removeChild(olds[r]); } catch (e) {} }
+        return;
+      }
+      var rows = list.querySelectorAll('div.group');
+      for (var k = 0; k < rows.length; k++) {
+        (function (row, ix) {
+          try {
+            var lid = bulkLidFor(row, ix);
+            if (!lid) return;
+            var ex = row.querySelector('input[data-bulk]');
+            if (ex) { ex.checked = !!bulkSel[lid]; return; }
+            var lab = document.createElement('label');
+            lab.setAttribute('data-bulk-lab', '1');
+            lab.style.cssText = 'display:flex;align-items:center;flex-shrink:0;cursor:pointer;padding:6px 2px;';
+            var cbx = document.createElement('input');
+            cbx.type = 'checkbox'; cbx.setAttribute('data-bulk', '1'); cbx.checked = !!bulkSel[lid];
+            var stop = function (ev) { try { ev.stopPropagation(); } catch (e) {} };
+            lab.addEventListener('click', stop, true);
+            cbx.addEventListener('click', stop, true);
+            cbx.addEventListener('change', function (ev) {
+              try { ev.stopPropagation(); } catch (e) {}
+              try { if (cbx.checked) bulkSel[lid] = 1; else delete bulkSel[lid]; } catch (e) {}
+              try { bulkPaint(); } catch (e) {}
+            }, true);
+            lab.appendChild(cbx);
+            row.insertBefore(lab, row.firstChild);
+          } catch (e) {}
+        })(rows[k], k);
+      }
+    } catch (e) {}
+  }
+  function bulkWatch() {
+    if (bulkObsOn) return; bulkObsOn = true;
+    try {
+      var deb = null;
+      new MutationObserver(function () {
+        if (deb) return;
+        deb = setTimeout(function () { deb = null; try { bulkPaint(); } catch (e) {} }, 120);
+      }).observe(document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+  function bulkDeleteSelected() {
+    try {
+      var ids = Object.keys(bulkSel || {});
+      if (!ids.length) { toast('Seleciona pelo menos 1 ficheiro'); return; }
+      if (!confirm('Remover ' + ids.length + ' ficheiro(s) da Biblioteca? Saem também das playlists e favoritos.')) return;
+      var n = 0;
+      (function next() {
+        if (!ids.length) {
+          bulkSel = {}; bulkOn = false;
+          try { syncGlobals(); } catch (e) {}
+          try { renderSheet(); } catch (e2) {}
+          try { saveUIState(true); } catch (e3) {}
+          try { bulkPaint(); } catch (e4) {}
+          toast(n + ' removido(s) da Biblioteca');
+          return;
+        }
+        var lid = ids.shift();
+        idbDel(lid).then(function () {
+          try { if (libURL[lid]) { try { URL.revokeObjectURL(libURL[lid]); } catch (x) {} delete libURL[lid]; } } catch (e) {}
+          try { if (typeof coverBlobs !== 'undefined' && coverBlobs) delete coverBlobs[lid]; } catch (e) {}
+          try { if (typeof durCache !== 'undefined' && durCache) delete durCache[lid]; } catch (e) {}
+          try { lib = lib.filter(function (f) { return f && f.lid !== lid; }); } catch (e) {}
+          try { var s = libFavSet(); if (s.has(lid)) { s.delete(lid); saveLibFavSet(s); } } catch (e) {}
+          try { setTocFav('L:' + lid, false); } catch (e) {}
+          try {
+            for (var i = 0; i < playlists.length; i++) {
+              var pl = playlists[i];
+              if (pl && pl.tracks) pl.tracks = pl.tracks.filter(function (t) { return !(t && t.kind === 'local' && t.lid === lid); });
+            }
+            plsSave();
+          } catch (e) {}
+          try { if (SND && !SND.paused && currentKey === ('L:' + lid)) { try { SND.pause(); } catch (x) {} toast('A tocar foi removido'); } } catch (e) {}
+          n++;
+          next();
+        });
+      })();
+    } catch (e) {}
+  }
+
   /* ---------- modal ---------- */
   var modal = null, modalCb = null;
   function openModal(title, placeholder, def, cb) {
@@ -2011,7 +2168,7 @@
       if (sh) sh.style.color = shuffleOn ? ACCENT : '#666';
       var rp = mbar.querySelector('#mb-rep');
       if (rp) { rp.style.color = repeatMode === 'off' ? '#666' : ACCENT; rp.textContent = repeatMode === 'one' ? '⇥' : '↻'; }
-      var dur = nowDur() || 0, cur = nowCur() || 0;
+      var dur = nowDur() || (window.__tocNow && window.__tocNow.duration) || 0, cur = nowCur() || 0;
       try {
         var st = window.__tocState;
         st.cur = cur; st.dur = dur; st.paused = nowPaused();
@@ -2356,9 +2513,9 @@
         if (!t || t.kind === 'demo' || w.fav !== true) continue;
         if (t.kind === 'local') {
           var ln = trackName(t);
-          window.tocFavRows.push({ lid: t.lid, wid: null, title: ln, artist: 'Biblioteca', duration: 0, cover: coverFor(t.lid, ln) });
+          window.tocFavRows.push({ lid: t.lid, wid: null, id: 'L:' + t.lid, title: ln, artist: 'Biblioteca', duration: 0, cover: coverFor(t.lid, ln) });
         } else {
-          window.tocFavRows.push({ wid: i, title: (t.ref && t.ref.title) || 'Web', artist: (t.ref && t.ref.uploader) || '', duration: 0, cover: (t.ref && t.ref.thumbnail) || 'toc_slogan_5.png' });
+          window.tocFavRows.push({ wid: i, id: 'W:' + i, title: (t.ref && t.ref.title) || 'Web', artist: (t.ref && t.ref.uploader) || '', duration: 0, cover: (t.ref && t.ref.thumbnail) || 'toc_slogan_5.png' });
         }
       }
       try {
@@ -3607,6 +3764,7 @@
       hookVerTudo();
       syncFavsFromReact();
       syncGlobals();
+      try { bulkPaint(); } catch (eBulk) {}
       emptyHints();
       syncLibView();
       paintCovers();
@@ -3775,7 +3933,14 @@
         setNow(ref.title || 'Resultado', ref.uploader || '', ref.thumbnail || '', false, ref.duration || 0);
         try { document.title = now.title + ' — TOC'; } catch (e) {}
         var isArchive = /archive\.org/i.test(ref.url || '');
-        if (isArchive && ref.url) {
+        var ytid = ytIdFromUrl(ref.original_url || ref.url || '');
+        if (ytid) {
+          /* F5 exacto: YouTube retoma pausado EXACTAMENTE onde parou (autoplay com som é bloqueado) */
+          try { stopAudioNow(); } catch (eSN) {}
+          ytPlay(ytid, wkey, st.cur || 0);
+          playReq = false;
+          try { paintBar(); } catch (ePB) {}
+        } else if (isArchive && ref.url) {
           assignSrc(ref.url, wkey);
           try { SND.pause(); } catch (e) {}
           seekWhenReady(st.cur);
@@ -3817,6 +3982,7 @@
   loadRecent();
   ensureUI();
   ensureBar();
+  try { bulkWatch(); } catch (e) {}
   loadLib();
   syncFavsFromReact();
   syncGlobals();

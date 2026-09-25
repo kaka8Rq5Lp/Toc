@@ -438,17 +438,19 @@
   <script>
     /* limpa resíduo das faixas demo/fictícias (antes do React arrancar) */
     try { localStorage.removeItem('toc.hist'); } catch (e) {}
-    /* zera os 4 cartões demo nos Favoritos: default antigo era [1,2,4,5] */
+    /* limpa Favoritos: lixo (null do bug do coração) fora; default demo antigo zerado */
     try {
       var _f = JSON.parse(localStorage.getItem('toc.favs') || '[]');
-      if (Array.isArray(_f) && _f.length && _f.every(function (x) { return [1,2,3,4,5,6].indexOf(x) !== -1; })) {
-        localStorage.setItem('toc.favs', '[]');
+      if (Array.isArray(_f)) {
+        var _c = _f.filter(function (x) { return (typeof x === 'string' && x) || (typeof x === 'number' && x >= 1 && x <= 6); });
+        if (_c.length && _c.every(function (x) { return [1,2,3,4,5,6].indexOf(x) !== -1; })) _c = [];
+        if (JSON.stringify(_c) !== JSON.stringify(_f)) localStorage.setItem('toc.favs', JSON.stringify(_c));
       }
     } catch (e) {}
   </script>
-  <script src="bundle.js?v=23" defer></script>
+  <script src="bundle.js?v=24" defer></script>
   <script src="links.js?v=6" defer></script>
-  <script src="player-bridge.js?v=109" defer></script>
+  <script src="player-bridge.js?v=110" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
