@@ -241,7 +241,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 115; /* layout periódico 
+  window.  tocBridgeV = 116; /* layout periódico 
  + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
@@ -2437,23 +2437,14 @@
   /* ---------- painel (sheet): biblioteca, playlists, demo, resultados ---------- */
   var fab = null, sheet = null, sheetTab = 'lib';
   function ensureUI() {
-    if (!fab) {
-      fab = document.createElement('button');
-      fab.title = 'A minha música';
-      fab.innerHTML = '&#9834;';
-      fab.style.cssText = 'position:fixed;right:14px;bottom:112px;z-index:70;width:48px;height:48px;border-radius:50%;background:#1a1a1a;color:#fff;font-size:20px;border:1px solid #2a2a2a;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.4);transition:all .15s;' + CSS;
-      fab.onclick = function () { sheet && sheet.style.display === 'block' ? sheet.style.display = 'none' : openSheet(sheetTab); };
-      document.body.appendChild(fab);
-    }
-    /* FAB importar SÓ mobile (a sidebar com IMPORTAR não existe no telemóvel).
-       Visibilidade garantida POR JS (matchMedia) — sem depender do CSS/cache do SW;
-       no desktop fica escondido. */
+    /* FAB ♪ branco REMOVIDO (pedido): a folha abre-se pela pesquisa/nav.
+       O import fica no lado DIREITO (não tapa o cartão da música da barra). */
     if (!document.getElementById('toc-import-fab')) {
       var imfab = document.createElement('button');
       imfab.id = 'toc-import-fab';
       imfab.title = 'Importar ficheiros';
       imfab.innerHTML = '&#8681;';
-      imfab.style.cssText = 'position:fixed;left:14px;bottom:calc(112px + env(safe-area-inset-bottom, 0px));z-index:76;width:48px;height:48px;border-radius:50%;background:#ff5a1f;color:#fff;font-size:20px;border:none;display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 14px rgba(255,90,31,.45);' + CSS;
+      imfab.style.cssText = 'position:fixed;right:14px;bottom:calc(112px + env(safe-area-inset-bottom, 0px));z-index:76;width:48px;height:48px;border-radius:50%;background:#ff5a1f;color:#fff;font-size:20px;border:none;display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 14px rgba(255,90,31,.45);' + CSS;
       imfab.onclick = function () { try { importFiles(); } catch (e) {} };
       document.body.appendChild(imfab);
     }
@@ -2575,8 +2566,6 @@
         ]);
       }).join('');
     }
-    h += '<div style="margin-top:16px;padding-top:12px;border-top:1px solid #222;text-align:center;">' +
-      '<button data-a="nuke" style="background:transparent;border:1px solid #5a1a1a;color:#a33;font-size:11px;font-weight:700;border-radius:999px;padding:8px 18px;cursor:pointer;">Zerar tudo neste dispositivo</button></div>';
     sheet.innerHTML = h;
     syncGlobals();
   }
@@ -4112,7 +4101,38 @@
   setInterval(function () { try { saveUIState(false); } catch (e) {} }, 2000);
   window.addEventListener('pagehide', function () { try { saveUIState(true); } catch (e) {} });
   window.addEventListener('beforeunload', function () { try { saveUIState(true); } catch (e) {} });
-  document.addEventListener('visibilitychange', function () { try { if (document.hidden) saveUIState(true); else { paintBar(); if (ytOn) startYtClock(); } } catch (e) {} });
+  /* watchdog de 2s: em 2º plano (ou ao voltar) com intenção de tocar, se o áudio
+     parou por decisão do browser, retoma — a música nunca fica morta (como uma app). */
+  function bgKeepAlive() {
+    try {
+      if (!playReq) return;
+      if (ytOn) {
+        if (ytPaused && ytPlayer && ytPlayer.playVideo) {
+          ytBgTries = 0;
+          try { ytPlayer.playVideo(); } catch (e) {}
+          try { setMsState('playing'); } catch (e2) {}
+        }
+        return;
+      }
+      if (SND.src && SND.paused && Date.now() - lastStopT > 1200) {
+        var p = SND.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+    } catch (e) {}
+  }
+  setInterval(bgKeepAlive, 2000);
+  document.addEventListener('visibilitychange', function () {
+    try {
+      if (document.hidden) {
+        saveUIState(true);
+        setTimeout(bgKeepAlive, 500); /* browser pode pausar ao esconder */
+      } else {
+        paintBar();
+        if (ytOn) startYtClock();
+        setTimeout(bgKeepAlive, 300); /* se pausou em background, retoma já */
+      }
+    } catch (e) {}
+  });
 
   /* ---------- arranque ---------- */
   /* WIPE TOTAL one-time (pedido): apaga IndexedDB + chaves e recarrega limpo.
