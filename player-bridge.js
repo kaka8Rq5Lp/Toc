@@ -2202,6 +2202,12 @@
         st.cur = cur; st.dur = dur; st.paused = nowPaused();
         window.__tocNow.duration = dur || window.__tocNow.duration || 0;
       } catch (e0) {}
+      /* ecrã de bloqueio / controlos do sistema com progresso (2º plano) */
+      try {
+        if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && dur > 0) {
+          navigator.mediaSession.setPositionState({ duration: dur, playbackRate: 1, position: Math.min(cur, dur) });
+        }
+      } catch (eMS) {}
       var prevLyr = window.tocLyricIndex;
       try { updateLyricIndex(); } catch (eLyr) {}
       try { if (window.tocLyricIndex !== prevLyr) scrollLyricToIndex(); } catch (eLyr2) {}
@@ -2388,6 +2394,17 @@
       fab.style.cssText = 'position:fixed;right:14px;bottom:112px;z-index:70;width:48px;height:48px;border-radius:50%;background:#1a1a1a;color:#fff;font-size:20px;border:1px solid #2a2a2a;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.4);transition:all .15s;' + CSS;
       fab.onclick = function () { sheet && sheet.style.display === 'block' ? sheet.style.display = 'none' : openSheet(sheetTab); };
       document.body.appendChild(fab);
+    }
+    /* FAB importar SÓ mobile (a sidebar com IMPORTAR não existe no telemóvel).
+       Visível via CSS em index.html; no desktop fica escondido. */
+    if (!document.getElementById('toc-import-fab')) {
+      var imfab = document.createElement('button');
+      imfab.id = 'toc-import-fab';
+      imfab.title = 'Importar ficheiros';
+      imfab.innerHTML = '&#8681;';
+      imfab.style.cssText = 'position:fixed;left:14px;bottom:112px;z-index:70;width:48px;height:48px;border-radius:50%;background:#ff5a1f;color:#fff;font-size:20px;border:none;display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 14px rgba(255,90,31,.45);' + CSS;
+      imfab.onclick = function () { try { importFiles(); } catch (e) {} };
+      document.body.appendChild(imfab);
     }
     if (!sheet) {
       sheet = document.createElement('div');

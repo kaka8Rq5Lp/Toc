@@ -381,6 +381,10 @@
     /* --- MOBILE NAV: better touch targets --- */
     #root nav[class*="md:hidden"] button { min-height: 44px; min-width: 44px; padding: 8px 12px !important; }
     #root nav[class*="md:hidden"] span[class*="text-[10px]"] { font-size: 11px !important; font-weight: 600 !important; }
+    /* FAB importar: só no telemóvel (a sidebar desktop não existe no mobile) */
+    @media (max-width: 767px) {
+      #toc-import-fab { display: flex !important; }
+    }
 
     /* --- BADGES: Spotify-style small pill --- */
     #root [class*="min-w-[22px]"][class*="h-[22px]"] { font-size: 11px !important; font-weight: 700 !important; }
@@ -450,7 +454,7 @@
   </script>
   <script src="bundle.js?v=24" defer></script>
   <script src="links.js?v=6" defer></script>
-  <script src="player-bridge.js?v=112" defer></script>
+  <script src="player-bridge.js?v=113" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
