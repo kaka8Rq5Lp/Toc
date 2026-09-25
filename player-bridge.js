@@ -732,6 +732,11 @@
         try {
           var c = ytPlayer.getCurrentTime() || 0;
           var d = ytPlayer.getDuration() || ytDur || 0;
+          /* seguro do ícone: lê o estado real (1=playing, 2=paused). Só ecrã + toggle. */
+          try {
+            var ps = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
+            if (ps === 1) ytPaused = false; else if (ps === 2) ytPaused = true;
+          } catch (ePS) {}
           ytCur = c; if (d) ytDur = d;
           ytSetState(ytCur, ytDur, ytPaused);
           if (!ytPaused) {
@@ -801,13 +806,11 @@
           }
         });
       }
-      if (!ytPlayer || !ytPlayer.loadVideoById) mkPlayer();
-      else {
-        try {
-          ytPlayer.loadVideoById({ videoId: vid, startSeconds: seekTo || 0 });
-          ytPlayer.playVideo();
-        } catch (x) { try { ytPlayer.destroy(); ytPlayer = null; mkPlayer(); } catch (x2) {} }
-      }
+      /* player fresco por faixa: handlers presos à faixa nova. Reutilizar o player
+         deixava os events da faixa anterior (ignorados por geração) → ícone preso no ▶. */
+      try { if (ytPlayer && ytPlayer.destroy) ytPlayer.destroy(); } catch (xD) {}
+      ytPlayer = null;
+      mkPlayer();
       /* relógio: __tocState/letras continuam a andar sem events */
       startYtClock();
     }).catch(function () {
