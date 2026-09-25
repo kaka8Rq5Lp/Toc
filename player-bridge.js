@@ -51,7 +51,7 @@
   var SND = new Audio();
   SND.preload = 'auto';
   /* YouTube IFrame: música exacta, corre no browser do utilizador (sem extração) */
-  var ytApiP = null, ytPlayer = null, ytOn = false, ytVid = '', ytCur = 0, ytDur = 0, ytPaused = true, ytBox = null;
+  var ytApiP = null, ytPlayer = null, ytOn = false, ytVid = '', ytCur = 0, ytDur = 0, ytPaused = true, ytBox = null, ytOpenBtn = null;
   var mode = 'demo'; // 'demo' | 'sheet'
   var lastDemoId = 0;
   var shuffleOn = false;
@@ -238,7 +238,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 102; /* layout periódico 
+  window.  tocBridgeV = 103; /* layout periódico 
  + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
@@ -642,14 +642,35 @@
     ytBox.style.cssText = 'position:fixed;right:14px;bottom:96px;z-index:76;width:min(340px,calc(100vw - 28px));background:#000;border:1px solid #2a2a2a;border-radius:14px;overflow:hidden;box-shadow:0 10px 34px rgba(0,0,0,.6);display:none;';
     ytBox.innerHTML =
       '<div style="display:flex;align-items:center;gap:8px;background:#111;padding:6px 9px;">' +
-        '<span style="font-size:10px;font-weight:900;color:#ff5a1f;">YOUTUBE</span>' +
+        '<span style="font-size:10px;font-weight:900;color:#ff5a1f;">TOC</span>' +
         '<span id="toc-yt-t" style="flex:1;min-width:0;font-size:11px;color:#aaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>' +
-        '<button id="toc-yt-x" title="Fechar" style="width:22px;height:22px;border:none;border-radius:50%;background:#222;color:#ccc;cursor:pointer;font-size:13px;line-height:1;">&times;</button>' +
+        '<button id="toc-yt-x" title="Esconder vídeo (a música continua)" style="width:22px;height:22px;border:none;border-radius:50%;background:#222;color:#ccc;cursor:pointer;font-size:13px;line-height:1;">&times;</button>' +
       '</div>' +
       '<div id="toc-yt-mount" style="width:100%;aspect-ratio:16/9;background:#000;"></div>';
     document.body.appendChild(ytBox);
-    ytBox.querySelector('#toc-yt-x').onclick = function (ev) { ev.stopPropagation(); ytStop(); paintBar(); };
+    ytBox.querySelector('#toc-yt-x').onclick = function (ev) { ev.stopPropagation(); ytHideBox(); };
     return ytBox;
+  }
+  /* pill "▶ Vídeo": reaparece quando o user esconde a caixa mas a música continua */
+  function ensureYtOpenBtn() {
+    if (ytOpenBtn && document.body.contains(ytOpenBtn)) return ytOpenBtn;
+    ytOpenBtn = document.createElement('button');
+    ytOpenBtn.id = 'toc-yt-open';
+    ytOpenBtn.title = 'Ver vídeo';
+    ytOpenBtn.style.cssText = 'position:fixed;right:14px;bottom:96px;z-index:76;height:36px;padding:0 14px;border-radius:999px;background:#111;border:1px solid #ff5a1f88;color:#ff5a1f;font:800 12px Inter,system-ui,sans-serif;cursor:pointer;display:none;box-shadow:0 6px 20px rgba(0,0,0,.5);';
+    ytOpenBtn.innerHTML = '&#9654; V&iacute;deo';
+    ytOpenBtn.onclick = function () { ytShowBox(); };
+    document.body.appendChild(ytOpenBtn);
+    return ytOpenBtn;
+  }
+  /* × só esconde a caixa: o áudio do iframe continua a tocar na player bar */
+  function ytHideBox() {
+    try { if (ytBox) ytBox.style.display = 'none'; } catch (e) {}
+    try { if (ytOn) ensureYtOpenBtn().style.display = 'block'; } catch (e) {}
+  }
+  function ytShowBox() {
+    try { ensureYtBox().style.display = 'block'; } catch (e) {}
+    try { ensureYtOpenBtn().style.display = 'none'; } catch (e) {}
   }
   function ytSetState(cur, dur, paused) {
     try {
@@ -664,6 +685,7 @@
     } catch (e) {}
     ytOn = false; ytVid = ''; ytCur = 0; ytDur = 0; ytPaused = true;
     try { if (ytBox) ytBox.style.display = 'none'; } catch (e) {}
+    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
   }
   function ytSeek(sec) {
     try {
@@ -711,6 +733,7 @@
     try { SND.pause(); } catch (e) {}
     var box = ensureYtBox();
     box.style.display = 'block';
+    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (eP) {}
     try { box.querySelector('#toc-yt-t').textContent = now.title + (now.artist ? ' — ' + now.artist : ''); } catch (e) {}
     loadYtApi().then(function (YT) {
       if (myGen !== playGen) return; /* já mudou de faixa */
