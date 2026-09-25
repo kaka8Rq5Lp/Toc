@@ -241,7 +241,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 103; /* layout periódico 
+  window.  tocBridgeV = 115; /* layout periódico 
  + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
@@ -548,6 +548,13 @@
         title: title || 'TOC', artist: artist || 'TOC',
         artwork: cover ? [{ src: cover, sizes: '512x512' }] : []
       });
+    } catch (e) {}
+  }
+  /* playbackState: sem isto o Android trata a media session como inativa
+     (notificação do ecrã de bloqueio não aparece / controles não respondem). */
+  function setMsState(s) {
+    try {
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = s;
     } catch (e) {}
   }
 
@@ -1101,21 +1108,28 @@
     });
   } catch (e) {}
   var webRetries = {};
+  /* erro final: desistir em vez de retomar em loop — intenção off + pause de estado */
+  function failPause(msg) {
+    try { playReq = false; } catch (e1) {}
+    try { setMsState('paused'); } catch (e2) {}
+    try { toast(msg); } catch (e3) {}
+    try { paintBar(); } catch (e4) {}
+  }
   SND.addEventListener('error', function () {
     try {
       if (lastDemoId && !demoResolving[lastDemoId]) {
         demoRetries[lastDemoId] = (demoRetries[lastDemoId] || 0) + 1;
-        if (demoRetries[lastDemoId] > 2) { toast('Áudio indisponível nesta faixa'); return; }
+        if (demoRetries[lastDemoId] > 2) { failPause('Áudio indisponível nesta faixa'); return; }
         delete demoStreamCache[lastDemoId];
         var d = DEMO[lastDemoId - 1];
         if (d && playReq) loadDemoStream(d, true);
         return;
       }
-      /* stream web (YouTube) expirou/falhou? resolve de novo 1x em vez de ficar mudo */
+      /* stream web expirou/falhou? resolve de novo 1x em vez de ficar mudo */
       if (currentKey && currentKey.charAt(0) === 'W' && playReq) {
         webRetries[currentKey] = (webRetries[currentKey] || 0) + 1;
         if (webRetries[currentKey] > 1) {
-          toast('Áudio indisponível — tenta outro resultado');
+          failPause('Áudio indisponível — tenta outro resultado');
           return;
         }
         var cur = (sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) ? sheetQueue[sheetQi] : null;
@@ -1128,7 +1142,9 @@
             if (!src || currentKey !== rk || rGen !== playGen) return;
             assignSrc(src, rk);
             SND.play().catch(function () {});
-          }).catch(function () { toast('Falha a resolver áudio — tenta de novo'); });
+          }).catch(function () { failPause('Falha a resolver áudio — tenta de novo'); });
+        } else {
+          failPause('Áudio indisponível — tenta outro resultado');
         }
       }
     } catch (e) {}
@@ -1142,13 +1158,14 @@
       }
       if (sheetQueue.length || lastDemoId) { sheetStep(1); return; }
       playReq = false;
+      setMsState('paused');
       paintBar();
     } catch (e) {}
   });
-  SND.addEventListener('play', function () { try { paintBar(); } catch (e) {} });
-  SND.addEventListener('playing', function () { try { flushPendingLyrics(); updateLyricIndex(); paintBar(); } catch (e) {} });
+  SND.addEventListener('play', function () { try { setMsState('playing'); paintBar(); } catch (e) {} });
+  SND.addEventListener('playing', function () { try { setMsState('playing'); flushPendingLyrics(); updateLyricIndex(); paintBar(); } catch (e) {} });
   SND.addEventListener('canplay', function () { try { flushPendingLyrics(); } catch (e) {} });
-  SND.addEventListener('pause', function () { try { paintBar(); } catch (e) {} });
+  SND.addEventListener('pause', function () { try { if (!ytOn) setMsState('paused'); paintBar(); } catch (e) {} });
   var _prevAudioT = 0;
   SND.addEventListener('timeupdate', function () {
     try {
@@ -2429,16 +2446,18 @@
       document.body.appendChild(fab);
     }
     /* FAB importar SÓ mobile (a sidebar com IMPORTAR não existe no telemóvel).
-       Visível via CSS em index.html; no desktop fica escondido. */
+       Visibilidade garantida POR JS (matchMedia) — sem depender do CSS/cache do SW;
+       no desktop fica escondido. */
     if (!document.getElementById('toc-import-fab')) {
       var imfab = document.createElement('button');
       imfab.id = 'toc-import-fab';
       imfab.title = 'Importar ficheiros';
       imfab.innerHTML = '&#8681;';
-      imfab.style.cssText = 'position:fixed;left:14px;bottom:112px;z-index:70;width:48px;height:48px;border-radius:50%;background:#ff5a1f;color:#fff;font-size:20px;border:none;display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 14px rgba(255,90,31,.45);' + CSS;
+      imfab.style.cssText = 'position:fixed;left:14px;bottom:calc(112px + env(safe-area-inset-bottom, 0px));z-index:76;width:48px;height:48px;border-radius:50%;background:#ff5a1f;color:#fff;font-size:20px;border:none;display:none;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 14px rgba(255,90,31,.45);' + CSS;
       imfab.onclick = function () { try { importFiles(); } catch (e) {} };
       document.body.appendChild(imfab);
     }
+    syncImportFab();
     if (!sheet) {
       sheet = document.createElement('div');
       sheet.id = 'toc-sheet';
@@ -2456,6 +2475,17 @@
       });
     }
     ensureBar();
+  }
+  /* mostra/esconde o FAB de importar conforme o ecrã — sem depender do CSS/cache do SW */
+  function syncImportFab() {
+    try {
+      var el = document.getElementById('toc-import-fab');
+      if (!el) return;
+      var mob = false;
+      try { mob = !!(window.matchMedia && matchMedia('(max-width: 767px)').matches); } catch (eM) { mob = false; }
+      if (!mob) mob = window.innerWidth <= 767;
+      el.style.display = mob ? 'flex' : 'none';
+    } catch (e) {}
   }
   function openSheet(tab) { ensureUI(); if (tab === 'demo') tab = 'lib'; if (tab) sheetTab = tab; if (sheetTab === 'demo') sheetTab = 'lib'; sheet.style.display = 'block'; renderSheet(); }
   function tabBtn(id, label) {
@@ -3865,6 +3895,8 @@
   function runHooks() {
     try {
       hookImportButton();
+      /* FAB importar: recriar se desapareceu + visibilidade por JS (mobile) */
+      try { if (!document.getElementById('toc-import-fab')) ensureUI(); syncImportFab(); } catch (eF) {}
       hookSidebarNav();
       hookSearch();
       hookPlaylistCards();
