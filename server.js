@@ -581,20 +581,14 @@ async function handleApi(req, res, url, p) {
     if (!q) return json(res, { error: 'Query vazia' }, 400);
     const cached = searchCacheGet(q);
     if (cached) return json(res, { results: cached, cached: true }, 200, req);
-    /* RÁPIDO + EXACTO: YouTube (música exacta via iframe no cliente) + licenciadas.
-       ?yt=0 desliga o YouTube (busca só licenciadas). */
-    /* teto 3s por fonte: a busca nunca demora mais que ~3s (a mais lenta é descartada) */
-    const cap = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r([]), ms || 3000))]);
-    const jobs = [
-      cap(searchArchive(q, 3).catch(() => [])),
-      cap(searchJamendo(q, 6).catch(() => [])),
-      cap(searchDeezer(q, 8).catch(() => [])),
-      cap(searchItunes(q, 8).catch(() => [])),
-    ];
-    if (url.searchParams.get('yt') !== '0') jobs.push(cap(searchYoutube(q, 6).catch(() => [])));
-    const [archive, jamendo, deezer, itunes, youtube] = await Promise.all(jobs);
-    /* EXACTO primeiro: YouTube (hits reais), depois completas livres, previews no fim */
-    const results = [...(youtube || []), ...archive, ...jamendo, ...deezer, ...itunes];
+    /* SÓ YOUTUBE: completas mainstream, sem previews 30s nem indie.
+       ?yt=0 desliga tudo (devolve vazio). */
+    /* teto 6s: a busca nunca demora mais que ~6s */
+    const cap = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r([]), ms || 6000))]);
+    const jobs = [];
+    if (url.searchParams.get('yt') !== '0') jobs.push(cap(searchYoutube(q, 10).catch(() => [])));
+    const [youtube] = await Promise.all(jobs);
+    const results = [...(youtube || [])];
     searchCacheSet(q, results);
     return json(res, { results }, 200, req);
   }

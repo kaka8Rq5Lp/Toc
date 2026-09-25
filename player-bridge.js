@@ -1079,7 +1079,7 @@
       if (currentKey && currentKey.charAt(0) === 'W' && playReq) {
         webRetries[currentKey] = (webRetries[currentKey] || 0) + 1;
         if (webRetries[currentKey] > 1) {
-          toast('Áudio indisponível — tenta uma faixa COMPLETA do Archive');
+          toast('Áudio indisponível — tenta outro resultado');
           return;
         }
         var cur = (sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) ? sheetQueue[sheetQi] : null;
