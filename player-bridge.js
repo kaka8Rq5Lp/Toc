@@ -64,6 +64,7 @@
   var lastQuery = '';
   var lib = [];
   var libURL = {};
+  var libLoaded = false;
   var playlists = [];
   var openPid = null;
   var pendingAdd = null;
@@ -1775,6 +1776,7 @@
       renderSheet();
       try { syncGlobals(); } catch (e) {}
       try { ensureCovers(); } catch (e) {}
+      try { libLoaded = true; } catch (eL) {}
       try { restoreUIState(); } catch (e) {}
     });
   }
@@ -1933,6 +1935,32 @@
           next();
         });
       })();
+    } catch (e) {}
+  }
+
+  /* ZERAR TUDO: apaga ficheiros, favoritos, playlists e histórico neste dispositivo */
+  function nukeAll() {
+    try {
+      if (!confirm('ZERAR TUDO? Apaga ficheiros, favoritos, playlists e histórico neste dispositivo.')) return;
+      if (!confirm('Última confirmação: apagar MESMO tudo?')) return;
+      try { stopAudioNow(); } catch (e) {}
+      try { if (SND) SND.pause(); } catch (e) {}
+      try { ytStop(); } catch (e) {}
+      idb().then(function (db) {
+        try { if (db) db.transaction('files', 'readwrite').objectStore('files').clear(); } catch (e) {}
+      });
+      ['toc.favs', 'toc.libfavs', 'toc.weblib.v1', 'toca.weblib.v1', 'toc.uiState', 'toc.recent', 'toc.hist', 'toca.playlists.v1', 'toc.covers', 'toc.durs', 'toca.weblib.migrated'].forEach(function (k) {
+        try { localStorage.removeItem(k); } catch (e) {}
+      });
+      try { lib = []; } catch (e) {}
+      try { for (var u in libURL) { try { URL.revokeObjectURL(libURL[u]); } catch (x) {} } libURL = {}; } catch (e) {}
+      try { weblib = []; } catch (e) {}
+      try { playlists = []; plsSave(); } catch (e) {}
+      bulkOn = false; bulkSel = {};
+      try { syncGlobals(); } catch (e) {}
+      try { renderSheet(); } catch (e) {}
+      toast('Site zerado — a recarregar…');
+      setTimeout(function () { try { location.reload(); } catch (e) {} }, 900);
     } catch (e) {}
   }
 
@@ -2467,6 +2495,8 @@
         ]);
       }).join('');
     }
+    h += '<div style="margin-top:16px;padding-top:12px;border-top:1px solid #222;text-align:center;">' +
+      '<button data-a="nuke" style="background:transparent;border:1px solid #5a1a1a;color:#a33;font-size:11px;font-weight:700;border-radius:999px;padding:8px 18px;cursor:pointer;">Zerar tudo neste dispositivo</button></div>';
     sheet.innerHTML = h;
     syncGlobals();
   }
@@ -2602,6 +2632,7 @@
     if (!b) return;
     var a = b.getAttribute('data-a'), id = b.getAttribute('data-id');
     if (a === 'close') { sheet.style.display = 'none'; }
+    else if (a === 'nuke') { nukeAll(); }
     else if (a === 'tab') { sheetTab = id; renderSheet(); }
     else if (a === 'import') importFiles();
     else if (a === 'newpl') createPlaylistFlow();
@@ -3438,6 +3469,31 @@
   function saveLibFavSet(set) {
     try { localStorage.setItem('toc.libfavs', JSON.stringify(Array.prototype.slice.call(set))); } catch (e) {}
   }
+  /* badge fantasma: toc.favs só conta o que rende linha (demos 1..6, L: com ficheiro, W: com fav).
+     Corre a cada sync: o "1" sem música desaparece sozinho ao abrir o site. */
+  function favReconcile() {
+    try {
+      var raw = localStorage.getItem('toc.favs');
+      if (raw == null) return;
+      var a = JSON.parse(raw);
+      if (!Array.isArray(a) || !a.length) return;
+      var keep = a.filter(function (x) {
+        if (typeof x === 'number') return x >= 1 && x <= 6;
+        if (typeof x !== 'string' || !x) return false;
+        if (x.indexOf('L:') === 0) {
+          if (!libLoaded) return true;
+          try { for (var i = 0; i < lib.length; i++) if (lib[i].lid === x.slice(2)) return true; } catch (e) {}
+          return false;
+        }
+        if (x.indexOf('W:') === 0) {
+          var wi = parseInt(x.slice(2), 10);
+          try { return !!(weblib[wi] && weblib[wi].fav === true); } catch (e) { return false; }
+        }
+        return true;
+      });
+      if (keep.length !== a.length) localStorage.setItem('toc.favs', JSON.stringify(keep));
+    } catch (e) {}
+  }
   /* fonte de verdade do badge/lista React = toc.favs — TODOS os toggles do bridge escrevem aqui */
   function setTocFav(id, on) {
     try {
@@ -3488,6 +3544,7 @@
           weblib[i].fav = false; webSave();
         }
       }
+      try { favReconcile(); } catch (eR) {}
       if (changed) saveLibFavSet(set);
     } catch (e) {}
   }
