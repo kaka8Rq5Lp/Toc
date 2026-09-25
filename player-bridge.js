@@ -2196,7 +2196,7 @@
   function ensureUI() {
     if (!fab) {
       fab = document.createElement('button');
-      fab.title = 'A minha música: biblioteca, playlists e offline';
+      fab.title = 'A minha música';
       fab.innerHTML = '&#9834;';
       fab.style.cssText = 'position:fixed;right:14px;bottom:112px;z-index:70;width:48px;height:48px;border-radius:50%;background:#1a1a1a;color:#fff;font-size:20px;border:1px solid #2a2a2a;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.4);transition:all .15s;' + CSS;
       fab.onclick = function () { sheet && sheet.style.display === 'block' ? sheet.style.display = 'none' : openSheet(sheetTab); };
@@ -2204,7 +2204,8 @@
     }
     if (!sheet) {
       sheet = document.createElement('div');
-      sheet.style.cssText = 'position:fixed;left:12px;right:12px;bottom:108px;z-index:80;max-width:660px;margin-left:auto;margin-right:auto;max-height:68vh;display:none;overflow-y:auto;background:rgba(14,14,14,.98);border:1px solid #2a2a2a;border-radius:8px;padding:18px;box-shadow:0 8px 24px rgba(0,0,0,.6);' + CSS;
+      sheet.id = 'toc-sheet';
+      sheet.style.cssText = 'position:fixed;left:12px;right:12px;bottom:108px;z-index:80;max-width:660px;margin-left:auto;margin-right:auto;max-height:68vh;display:none;overflow-y:auto;background:rgba(14,14,14,.98);border:1px solid #2a2a2a;border-radius:8px;padding:18px;box-shadow:0 8px 24px rgba(0,0,0,.6);scroll-behavior:smooth;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ff5a1f #1a1a1a;' + CSS;
       document.body.appendChild(sheet);
       sheet.addEventListener('click', onSheetClick);
       sheet.addEventListener('contextmenu', function (e) {
@@ -2233,18 +2234,11 @@
   function renderSheet() {
     if (!sheet) return;
     if (sheetTab === 'demo') sheetTab = 'lib';
-    var h = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">' +
-      '<div style="width:36px;height:36px;border-radius:50%;background:#ff5a1f;display:flex;align-items:center;justify-content:center;font-weight:900;">T</div>' +
+    var h = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">' +
       '<div style="flex:1;min-width:0;"><div style="font-weight:900;font-size:15px;">A MINHA MÚSICA</div>' +
       '<div id="ts-now" style="font-size:12px;color:#999;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(now.title) + '</div></div>' +
       '<button data-a="close" style="width:32px;height:32px;border-radius:50%;background:#1a1a1a;border:1px solid #2a2a2a;color:#888;cursor:pointer;">&times;</button></div>';
-    h += '<div style="display:flex;gap:8px;margin:10px 0;">' +
-      '<button data-a="import" style="flex:1;background:#ff5a1f;border:none;color:#fff;font-weight:800;font-size:12px;border-radius:999px;padding:10px;cursor:pointer;">&#8681; IMPORTAR</button>' +
-      '<button data-a="newpl" style="flex:1;background:#1a1a1a;border:1px solid #ff5a1f88;color:#ff5a1f;font-weight:800;font-size:12px;border-radius:999px;padding:10px;cursor:pointer;">+ PLAYLIST</button></div>';
-    h += '<div style="display:flex;gap:6px;margin-bottom:10px;">' +
-      (webResults.length ? tabBtn('web', 'Resultados (' + webResults.length + ')') : '') +
-      tabBtn('lib', 'Biblioteca' + (lib.length ? ' (' + lib.length + ')' : '')) +
-      tabBtn('pls', 'Playlists' + (playlists.length ? ' (' + playlists.length + ')' : '')) + '</div>';
+    h += webResults.length ? '<div style="display:flex;gap:6px;margin-bottom:10px;">' + tabBtn('web', 'Resultados (' + webResults.length + ')') + '</div>' : '';
     if (sheetTab === 'web') {
       h += '<div style="font-size:11px;color:#666;margin-bottom:8px;">Busca real • "' + esc(lastQuery) + '" • 1 clique toca e guarda na Biblioteca • sem duplicar</div>';
       h += webResults.length ? webResults.map(function (r, ix) {

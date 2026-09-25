@@ -419,6 +419,13 @@
       }
     }
 
+    /* --- SHEET A MINHA MÚSICA: scroll dinâmico --- */
+    #toc-sheet { scroll-padding: 12px; }
+    #toc-sheet::-webkit-scrollbar { width: 6px; }
+    #toc-sheet::-webkit-scrollbar-track { background: transparent; }
+    #toc-sheet::-webkit-scrollbar-thumb { background: linear-gradient(180deg, #ff5a1f, #ff8a1e); border-radius: 3px; }
+    #toc-sheet::-webkit-scrollbar-thumb:hover { background: #ff7a2b; box-shadow: 0 0 8px rgba(255,90,31,.6); }
+
     /* --- SKELETON LOADING: subtle shimmer --- */
     @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
     .toc-skeleton { background: linear-gradient(90deg, #161616 25%, #1e1e1e 50%, #161616 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; border-radius: 6px; }
@@ -441,7 +448,7 @@
   </script>
   <script src="bundle.js?v=23" defer></script>
   <script src="links.js?v=6" defer></script>
-  <script src="player-bridge.js?v=106" defer></script>
+  <script src="player-bridge.js?v=107" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
