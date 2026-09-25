@@ -125,6 +125,7 @@
   }
   function stopAudioNow() {
     playGen++; /* mata resolves pendentes desta geração */
+    try { lastStopT = Date.now(); } catch (eLT) {}
     try { ytStop(); } catch (eY) {}
     try { SND.pause(); } catch (e) {}
     try { SND.currentTime = 0; } catch (e) {}
@@ -141,6 +142,7 @@
   function assignSrc(src, key) {
     try {
       ytStop(); /* faixa SND manda no YouTube */
+      try { lastStopT = Date.now(); } catch (eLT) {}
       if (SND.src !== src) {
         try { SND.currentTime = 0; } catch (e0) {}
         SND.src = src;
@@ -700,6 +702,19 @@
       return true;
     } catch (e) { return false; }
   }
+  /* retoma YT em 2º plano (só com intenção: playReq). Máx 3 tentativas. */
+  var ytBgTries = 0;
+  function ytResumeBg() {
+    try {
+      if (!ytOn || !playReq) return;
+      if (ytBgTries >= 3) { ytBgTries = 0; ytPaused = true; try { paintBar(); } catch (e) {} return; }
+      ytBgTries++;
+      try { ytPlayer.playVideo(); } catch (e) {}
+      setTimeout(function () {
+        try { if (ytOn && playReq && ytPaused !== false) ytResumeBg(); } catch (e) {}
+      }, 1500);
+    } catch (e) {}
+  }
   function ytToggle() {
     try {
       if (!ytPlayer || !ytOn) return false;
@@ -759,6 +774,7 @@
     playReq = true;
     ytOn = true; ytVid = vid; ytCur = seekTo || 0; ytDur = 0; ytPaused = true;
     currentKey = wkey || '';
+    try { lastStopT = Date.now(); } catch (eLT) {}
     try { SND.pause(); } catch (e) {}
     var box = ensureYtBox();
     box.style.display = 'none'; /* tela YT eliminada: áudio continua, sem caixa visível */
@@ -788,8 +804,8 @@
                 if (d) ytDur = d;
                 ytCur = c;
                 var YTS = YT.PlayerState;
-                if (ev.data === YTS.PLAYING) { ytPaused = false; playReq = true; try { startYtClock(); } catch (xC) {} try { flushPendingLyrics(); } catch (x) {} }
-                else if (ev.data === YTS.PAUSED) ytPaused = true;
+                if (ev.data === YTS.PLAYING) { ytPaused = false; playReq = true; ytBgTries = 0; try { startYtClock(); } catch (xC) {} try { flushPendingLyrics(); } catch (x) {} }
+                else if (ev.data === YTS.PAUSED) { if (playReq && document.hidden) { try { ytResumeBg(); } catch (xR) {} } else ytPaused = true; }
                 else if (ev.data === YTS.BUFFERING) { /* mantém estado */ }
                 else if (ev.data === YTS.ENDED) { ytOnEnded(); return; }
                 ytSetState(ytCur, ytDur, ytPaused);
@@ -1067,6 +1083,23 @@
     } catch (e) {}
     return false;
   }
+  /* 2º PLANO: pausa involuntária com intenção de tocar → retoma sozinho.
+     Pausa do utilizador põe playReq=false primeiro: nunca luta contra o dono. */
+  var lastStopT = 0;
+  try {
+    SND.addEventListener('pause', function () {
+      try {
+        if (!playReq) return;
+        if (!document.hidden) return;
+        if (Date.now() - lastStopT < 800) return;
+        if (!SND.src || !(SND.currentTime > 0)) return;
+        try { var p = SND.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+        setTimeout(function () {
+          try { if (playReq && document.hidden && SND.paused && SND.src && (Date.now() - lastStopT > 800)) { var p2 = SND.play(); if (p2 && p2.catch) p2.catch(function () {}); } } catch (e) {}
+        }, 1500);
+      } catch (e) {}
+    });
+  } catch (e) {}
   var webRetries = {};
   SND.addEventListener('error', function () {
     try {
@@ -4047,7 +4080,7 @@
   setInterval(function () { try { saveUIState(false); } catch (e) {} }, 2000);
   window.addEventListener('pagehide', function () { try { saveUIState(true); } catch (e) {} });
   window.addEventListener('beforeunload', function () { try { saveUIState(true); } catch (e) {} });
-  document.addEventListener('visibilitychange', function () { try { if (document.hidden) saveUIState(true); } catch (e) {} });
+  document.addEventListener('visibilitychange', function () { try { if (document.hidden) saveUIState(true); else { paintBar(); if (ytOn) startYtClock(); } } catch (e) {} });
 
   /* ---------- arranque ---------- */
   /* WIPE TOTAL one-time (pedido): apaga IndexedDB + chaves e recarrega limpo.
