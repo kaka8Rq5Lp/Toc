@@ -666,10 +666,10 @@
   /* × só esconde a caixa: o áudio do iframe continua a tocar na player bar */
   function ytHideBox() {
     try { if (ytBox) ytBox.style.display = 'none'; } catch (e) {}
-    try { if (ytOn) ensureYtOpenBtn().style.display = 'block'; } catch (e) {}
+    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
   }
   function ytShowBox() {
-    try { ensureYtBox().style.display = 'block'; } catch (e) {}
+    try { ensureYtBox().style.display = 'none'; } catch (e) {}
     try { ensureYtOpenBtn().style.display = 'none'; } catch (e) {}
   }
   function ytSetState(cur, dur, paused) {
@@ -732,14 +732,14 @@
     currentKey = wkey || '';
     try { SND.pause(); } catch (e) {}
     var box = ensureYtBox();
-    box.style.display = 'block';
+    box.style.display = 'none'; /* tela YT eliminada: áudio continua, sem caixa visível */
     try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (eP) {}
     try { box.querySelector('#toc-yt-t').textContent = now.title + (now.artist ? ' — ' + now.artist : ''); } catch (e) {}
     loadYtApi().then(function (YT) {
       if (myGen !== playGen) return; /* já mudou de faixa */
       function mkPlayer() {
         var mount = box.querySelector('#toc-yt-mount');
-        if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ensureYtBox(); box.style.display = 'block'; mount = box.querySelector('#toc-yt-mount'); }
+        if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ensureYtBox(); box.style.display = 'none'; mount = box.querySelector('#toc-yt-mount'); }
         ytPlayer = new YT.Player(mount, {
           videoId: vid,
           width: '100%', height: '100%',
