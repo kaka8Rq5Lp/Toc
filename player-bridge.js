@@ -241,7 +241,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 116; /* layout periódico 
+  window.  tocBridgeV = 117; /* layout periódico 
  + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
@@ -659,7 +659,33 @@
       '<div id="toc-yt-mount" style="width:100%;aspect-ratio:16/9;background:#000;"></div>';
     document.body.appendChild(ytBox);
     ytBox.querySelector('#toc-yt-x').onclick = function (ev) { ev.stopPropagation(); ytHideBox(); };
+    ytBoxHide(ytBox);
     return ytBox;
+  }
+  /* iOS Safari recusa reproduzir um <video> dentro de display:none → erro do
+     iframe. No iPhone a caixa sai do ecrã (2px off-screen, still rendered). */
+  function isIOS() {
+    try {
+      return /iPad|iPhone|iPod/.test(navigator.userAgent || '') ||
+        (navigator.maxTouchPoints > 1 && /MacIntel/.test(navigator.platform || ''));
+    } catch (e) { return false; }
+  }
+  function ytBoxHide(box) {
+    try {
+      if (!box) return;
+      if (!isIOS()) { box.style.display = 'none'; return; }
+      box.style.display = 'block';
+      box.style.position = 'fixed';
+      box.style.left = '-9999px';
+      box.style.top = '0px';
+      box.style.right = 'auto';
+      box.style.bottom = 'auto';
+      box.style.width = '2px';
+      box.style.height = '2px';
+      box.style.opacity = '0.01';
+      box.style.pointerEvents = 'none';
+      box.style.zIndex = '-1';
+    } catch (e) {}
   }
   /* pill "▶ Vídeo": reaparece quando o user esconde a caixa mas a música continua */
   function ensureYtOpenBtn() {
@@ -675,12 +701,12 @@
   }
   /* × só esconde a caixa: o áudio do iframe continua a tocar na player bar */
   function ytHideBox() {
-    try { if (ytBox) ytBox.style.display = 'none'; } catch (e) {}
+    try { ytBoxHide(ytBox); } catch (e) {}
     try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
   }
   function ytShowBox() {
-    try { ensureYtBox().style.display = 'none'; } catch (e) {}
-    try { ensureYtOpenBtn().style.display = 'none'; } catch (e) {}
+    try { ytBoxHide(ensureYtBox()); } catch (e) {}
+    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
   }
   function ytSetState(cur, dur, paused) {
     try {
@@ -694,7 +720,7 @@
       if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
     } catch (e) {}
     ytOn = false; ytVid = ''; ytCur = 0; ytDur = 0; ytPaused = true;
-    try { if (ytBox) ytBox.style.display = 'none'; } catch (e) {}
+    try { ytBoxHide(ytBox); } catch (e) {}
     try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
   }
   function ytSeek(sec) {
@@ -783,15 +809,33 @@
     currentKey = wkey || '';
     try { lastStopT = Date.now(); } catch (eLT) {}
     try { SND.pause(); } catch (e) {}
+    /* fallback p/ servidor: iframe falhou (iOS) ou nunca arrancou → áudio igual */
+    var ytFellBack = false;
+    function ytServerFallback() {
+      if (ytFellBack) return;
+      if (myGen !== playGen || !playReq) return;
+      ytFellBack = true;
+      try { if (ytPlayer && ytPlayer.destroy) ytPlayer.destroy(); } catch (xD) {}
+      ytPlayer = null;
+      ytOn = false;
+      toast('A ligar áudio pelo servidor…');
+      resolveStream(now.title, now.artist, 'https://www.youtube.com/watch?v=' + vid, ytDur || 0).then(function (su) {
+        if (myGen !== playGen) return;
+        var src = proxify(su);
+        if (src) { assignSrc(src, wkey); SND.play().catch(function () { toast('Carrega play para ouvir'); }); }
+        else toast('Sem áudio para esta faixa');
+      }).catch(function () { failPause('Não deu para tocar — tenta outro resultado'); });
+      paintBar();
+    }
     var box = ensureYtBox();
-    box.style.display = 'none'; /* tela YT eliminada: áudio continua, sem caixa visível */
+    ytBoxHide(box); /* tela YT eliminada: áudio continua, sem caixa visível */
     try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (eP) {}
     try { box.querySelector('#toc-yt-t').textContent = now.title + (now.artist ? ' — ' + now.artist : ''); } catch (e) {}
     loadYtApi().then(function (YT) {
       if (myGen !== playGen) return; /* já mudou de faixa */
       function mkPlayer() {
         var mount = box.querySelector('#toc-yt-mount');
-        if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ensureYtBox(); box.style.display = 'none'; mount = box.querySelector('#toc-yt-mount'); }
+        if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ensureYtBox(); ytBoxHide(box); mount = box.querySelector('#toc-yt-mount'); }
         ytPlayer = new YT.Player(mount, {
           videoId: vid,
           width: '100%', height: '100%',
@@ -824,8 +868,8 @@
             },
             onError: function () {
               if (myGen !== playGen) return;
-              toast('Não deu para tocar — tenta outro resultado');
-              ytStop(); paintBar();
+              /* iOS/erros do iframe: em vez de morrer, tenta o áudio do servidor */
+              ytServerFallback();
             }
           }
         });
@@ -837,6 +881,10 @@
       mkPlayer();
       /* relógio: __tocState/letras continuam a andar sem events */
       startYtClock();
+      /* watchdog: se o iframe nunca chegar a PLAYING em 10s, vai p/ servidor */
+      setTimeout(function () {
+        try { if (myGen === playGen && ytOn && ytPaused) ytServerFallback(); } catch (e) {}
+      }, 10000);
     }).catch(function () {
       if (myGen !== playGen) return;
       toast('A ligar… a tentar áudio pelo servidor…');
@@ -3366,8 +3414,8 @@
         hint.id = key;
         hint.style.cssText = 'margin-top:10px;font-size:13px;color:#8a8a8a;background:#111;border:1px solid #1f1f1f;border-radius:12px;padding:12px 14px;';
         hint.textContent = isOff
-          ? 'Sem ficheiros offline — abre ♪ (A minha música) e carrega IMPORTAR.'
-          : 'Ainda sem ficheiros — abre ♪ (A minha música) e carrega IMPORTAR.';
+          ? 'Sem ficheiros offline — carrega IMPORTAR (⏎ na sidebar / botão ⇓).'
+          : 'Ainda sem ficheiros — carrega IMPORTAR (⏎ na sidebar / botão ⇓).';
         h1.parentElement.appendChild(hint);
       }
     } catch (e) {}
