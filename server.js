@@ -63,6 +63,29 @@ async function ytResolve(args, timeoutMs) {
   }
   return '';
 }
+/* ---------- Catálogo próprio ---------- */
+const CATALOG_FILE = path.join(ROOT, 'catalog', 'catalog.json');
+let TOC_CATALOG = [];
+function loadCatalog() {
+  try {
+    if (fs.existsSync(CATALOG_FILE)) {
+      const raw = fs.readFileSync(CATALOG_FILE, 'utf8');
+      TOC_CATALOG = JSON.parse(raw) || [];
+      console.log('[catalog] carregado:', TOC_CATALOG.length, 'faixas');
+    } else {
+      TOC_CATALOG = [];
+      console.log('[catalog] sem catalog.json');
+    }
+  } catch (e) {
+    console.error('[catalog] erro:', e.message);
+    TOC_CATALOG = [];
+  }
+}
+loadCatalog();
+function normCat(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /* todas as linhas de output (p/ listar durações de vários resultados) */
 async function ytResolveLines(args, timeoutMs) {
   for (const c of YT_CLIENTS) {
@@ -153,10 +176,19 @@ async function innertubeStream(videoId) {
   }
   return '';
 }
-/* só innertube — yt-dlp -g está sempre bloqueado no datacenter e só atrasa */
+/* innertube primeiro (rápido, paralelo); se o YouTube bloquear por bot (LOGIN_REQUIRED),
+   fallback yt-dlp (respeita HTTP(S)_PROXY do sistema; no Render costuma falhar — só tenta) */
 async function resolveYoutubeStream(videoId) {
   if (!videoId) return '';
-  return await innertubeStream(videoId);
+  const it = await innertubeStream(videoId);
+  if (it) return it;
+  const r = await ytRun(
+    ytClientArgs('android_vr').concat(['-g', '--no-playlist', '--no-warnings', '--retries', '2', '--socket-timeout', '8',
+      'https://www.youtube.com/watch?v=' + videoId]),
+    30000
+  );
+  const line = (r.lines || []).find((l) => /^https:\/\//.test(l) && !/m3u8|manifest/i.test(l));
+  return line || '';
 }
 /* busca Innertube WEB: não extrai player (passa no datacenter onde yt-dlp search leva 403) */
 async function innertubeSearch(q, limit) {
@@ -576,19 +608,52 @@ async function fetchLyrics(track, artist, dur) {
 }
 
 async function handleApi(req, res, url, p) {
+  if (p === '/api/catalog') {
+    return json(res, { results: TOC_CATALOG }, 200, req);
+  }
+  if (p === '/api/catalog/search') {
+    const q = (url.searchParams.get('q') || '').trim();
+    if (!q) return json(res, { results: TOC_CATALOG.slice(0, 40) }, 200, req);
+    const nq = normCat(q);
+    const words = nq.split(' ').filter(w => w.length >= 2);
+    const out = TOC_CATALOG.filter(x => {
+      const hay = normCat((x.title || '') + ' ' + (x.artist || '') + ' ' + (x.album || '') + ' ' + ((x.tags || []).join(' ')));
+      if (!words.length) return true;
+      return words.every(w => hay.includes(w));
+    }).slice(0, 40);
+    return json(res, { results: out }, 200, req);
+  }
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json(res, { error: 'Query vazia' }, 400);
     const cached = searchCacheGet(q);
     if (cached) return json(res, { results: cached, cached: true }, 200, req);
-    /* SÓ YOUTUBE: completas mainstream, sem previews 30s nem indie.
-       ?yt=0 desliga tudo (devolve vazio). */
-    /* teto 6s: a busca nunca demora mais que ~6s */
+    /* Catálogo próprio em primeiro; depois YouTube */
+    const nq = normCat(q);
+    const words = nq.split(' ').filter(w => w.length >= 2);
+    const catHits = TOC_CATALOG.filter(x => {
+      const hay = normCat((x.title || '') + ' ' + (x.artist || '') + ' ' + (x.album || '') + ' ' + ((x.tags || []).join(' ')));
+      if (!words.length) return true;
+      return words.every(w => hay.includes(w));
+    }).slice(0, 20).map(x => ({
+      id: 'toc_' + x.id,
+      title: x.title || 'Sem título',
+      uploader: x.artist || '',
+      duration: Number(x.duration) || 0,
+      duration_str: x.duration ? secondsToTime(x.duration) : (x.duration_str || '--:--'),
+      thumbnail: x.cover || '/toc_slogan_5.png',
+      url: x.src || '',
+      original_url: x.src || '',
+      source: 'catalog',
+      source_label: 'TOC',
+      kind: 'catalog',
+      is_preview: false
+    }));
     const cap = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r([]), ms || 6000))]);
     const jobs = [];
     if (url.searchParams.get('yt') !== '0') jobs.push(cap(searchYoutube(q, 10).catch(() => [])));
     const [youtube] = await Promise.all(jobs);
-    const results = [...(youtube || [])];
+    const results = [...catHits, ...(youtube || [])];
     searchCacheSet(q, results);
     return json(res, { results }, 200, req);
   }

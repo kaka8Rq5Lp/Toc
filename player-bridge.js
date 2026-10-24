@@ -241,7 +241,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 117; /* layout periódico 
+  window.  tocBridgeV = 118; /* layout periódico 
  + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
@@ -566,7 +566,7 @@
   function resolveStream(title, artist, url, dur) {
     var qs = '/api/stream?url=' + encodeURIComponent(url || '') +
       '&title=' + encodeURIComponent(title || '') + '&artist=' + encodeURIComponent(artist || '') +
-      '&dur=' + Math.round(dur || 0);
+      '&dur=' + Math.round(dur || 0) + '&yt=1';
     var opts = {};
     /* servidor yt-dlp pode demorar até 60s: não abortar aos 20s senão cai sempre p/ preview de 30s */
     try { if (AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(65000); } catch (e) {}
@@ -846,6 +846,10 @@
               try { ev.target.setVolume(Math.round((SND.volume || 0.8) * 100)); } catch (x) {}
               if (seekTo) { try { ev.target.seekTo(seekTo, false); ytCur = seekTo; } catch (x) {} }
               try { ev.target.playVideo(); } catch (x) {}
+              /* autoplay bloqueado no 1º call (sem ativação de utilizador): 2ª tentativa aos 2.5s */
+              setTimeout(function () {
+                try { if (myGen === playGen && ytOn && ytPaused && playReq) ev.target.playVideo(); } catch (x) {}
+              }, 2500);
             },
             onStateChange: function (ev) {
               if (myGen !== playGen || !ytOn) return;
@@ -881,10 +885,10 @@
       mkPlayer();
       /* relógio: __tocState/letras continuam a andar sem events */
       startYtClock();
-      /* watchdog: se o iframe nunca chegar a PLAYING em 10s, vai p/ servidor */
+      /* watchdog: se o iframe nunca chegar a PLAYING em 7s, vai p/ servidor (agora funciona) */
       setTimeout(function () {
         try { if (myGen === playGen && ytOn && ytPaused) ytServerFallback(); } catch (e) {}
-      }, 10000);
+      }, 7000);
     }).catch(function () {
       if (myGen !== playGen) return;
       toast('A ligar… a tentar áudio pelo servidor…');
@@ -1009,10 +1013,26 @@
   /* ---------- motor: TODOS os triggers entram aqui ---------- */
   function playItem(t, queue, qi, qname) {
     if (!t) return;
+    if (t.kind === 'catalog' && (t.src || t.url)) {
+      mode = 'sheet';
+      playReq = true;
+      try { ytStop(); } catch (e) {}
+      stopAudioNow();
+      setQueue(queue, qi, qname, t);
+      now = { title: t.title, artist: t.artist || '', cover: t.cover || t.thumbnail || 'toc_slogan_5.png' };
+      lastDemoId = 0;
+      assignSrc(t.src || t.url, trackKey(t));
+      SND.play().catch(function () {});
+      try { syncReactPlayIcon(); } catch (e) {}
+      paintBar();
+      renderSheet();
+      openNowPlayingView();
+      return;
+    }
     mode = 'sheet';
     playReq = true;
     stopAudioNow();
-    if (t.kind === 'local' || t.kind === 'web') pushRecent(t);
+    if (t.kind === 'local' || t.kind === 'web' || t.kind === 'catalog') pushRecent(t);
     setQueue(queue, qi, qname, t);
     if (t.kind === 'web') {
       try { webAdd(t); } catch (e) {}
