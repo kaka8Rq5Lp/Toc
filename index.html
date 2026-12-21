@@ -442,6 +442,20 @@
   <script>
     /* limpa resíduo das faixas demo/fictícias (antes do React arrancar) */
     try { localStorage.removeItem('toc.hist'); } catch (e) {}
+    /* biblioteca zerada: catálogo já não entra todo — só fica o que é reproduzido na busca */
+    try {
+      if (!localStorage.getItem('toca.weblib.zerada.v1')) {
+        localStorage.removeItem('toca.weblib.v1');
+        localStorage.removeItem('toc.recent');
+        localStorage.setItem('toca.weblib.zerada.v1', '1');
+        localStorage.setItem('toca.weblib.migrated', '1');
+        var _wf = JSON.parse(localStorage.getItem('toc.favs') || '[]');
+        if (Array.isArray(_wf)) {
+          var _wc = _wf.filter(function (x) { return !(typeof x === 'string' && x.indexOf('W:') === 0); });
+          if (_wc.length !== _wf.length) localStorage.setItem('toc.favs', JSON.stringify(_wc));
+        }
+      }
+    } catch (e) {}
     /* limpa Favoritos: lixo (null do bug do coração) fora; default demo antigo zerado */
     try {
       var _f = JSON.parse(localStorage.getItem('toc.favs') || '[]');
@@ -454,7 +468,7 @@
   </script>
   <script src="bundle.js?v=24" defer></script>
   <script src="links.js?v=6" defer></script>
-  <script src="player-bridge.js?v=120" defer></script>
+  <script src="player-bridge.js?v=121" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {

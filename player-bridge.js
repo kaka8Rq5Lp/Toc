@@ -242,7 +242,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.tocBridgeV = 120; /* layout periódico + seek cola na hora */
+  window.tocBridgeV = 121; /* layout periódico + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
     now = { title: title || '?', artist: artist || '', cover: cover || 'toc_slogan_5.png' };
@@ -1405,6 +1405,14 @@
   var weblib = []; // faixas da net guardadas na BIBLIOTECA [{track, fav}] — Favoritos só via like (fav:true)
   function webLoad() {
     try {
+      if (!localStorage.getItem('toca.weblib.zerada.v1')) {
+        try { localStorage.setItem('toca.weblib.zerada.v1', '1'); } catch (e) {}
+        try { localStorage.removeItem('toca.weblib.v1'); } catch (e) {}
+        try { localStorage.removeItem('toc.recent'); } catch (e) {}
+        try { localStorage.setItem('toca.weblib.migrated', '1'); } catch (e) {}
+        weblib = [];
+        return;
+      }
       weblib = JSON.parse(localStorage.getItem('toca.weblib.v1') || '[]');
       var n0 = weblib.length;
       weblib = weblib.filter(function (x) { return x && x.track && x.track.kind !== 'demo'; });
@@ -1764,12 +1772,6 @@
         wt.ref.source = 'catalog';
         wt.ref.duration = hit.duration || 0;
         changed = true;
-      }
-      for (var i = 0; i < catalogAll.length; i++) {
-        var c = catalogAll[i];
-        if (libHasTitle(c.title)) continue;
-        var ref = { kind: 'web', ref: { title: c.title || 'Sem título', uploader: c.artist || '', thumbnail: c.cover || 'toc_slogan_5.png', url: c.src, original_url: c.src, source: 'catalog', duration: c.duration || 0 } };
-        if (weblibHas(ref) < 0) { weblib.push({ track: ref, fav: false }); changed = true; }
       }
       if (changed) { webSave(); try { syncGlobals(); } catch (e) {} }
       try { renderSheet(); } catch (e) {}
@@ -2798,12 +2800,13 @@
   };
   window.tocPlayAllLocal = function (shuffle) {
     var q = lib.map(function (f) { return { kind: 'local', lid: f.lid }; });
-    for (var i = 0; i < catalogAll.length; i++) {
-      var c = catalogAll[i];
-      if (!c || !c.src || libHasTitle(c.title)) continue;
-      q.push({ kind: 'web', ref: { title: c.title || 'Sem título', uploader: c.artist || '', thumbnail: c.cover || 'toc_slogan_5.png', url: c.src, original_url: c.src, source: 'catalog', duration: c.duration || 0 } });
+    for (var i = 0; i < weblib.length; i++) {
+      var wt = weblib[i] && weblib[i].track;
+      if (!wt || wt.kind !== 'web' || !wt.ref || !wt.ref.url) continue;
+      if (libHasTitle(wt.ref.title)) continue;
+      q.push(wt);
     }
-    if (!q.length) { toast('Ainda sem ficheiros — carrega IMPORTAR'); openSheet('lib'); return; }
+    if (!q.length) { toast('Biblioteca vazia — procura uma música e toca para a guardar'); return; }
     var qi = (shuffle || shuffleOn) ? Math.floor(Math.random() * q.length) : 0;
     playItem(q[qi], q, qi, 'Biblioteca TOC');
     openNowPlayingView();
@@ -3522,7 +3525,7 @@
           if (isLib) {
             var sub = h1.nextElementSibling;
             if (sub && /músicas/.test(sub.textContent || '')) {
-              sub.textContent = n + ' músicas • Local • Sincronizado';
+              sub.textContent = n + ' músicas • Biblioteca';
             }
           }
           continue;
@@ -3534,7 +3537,7 @@
         hint.style.cssText = 'margin-top:10px;font-size:13px;color:#8a8a8a;background:#111;border:1px solid #1f1f1f;border-radius:12px;padding:12px 14px;';
         hint.textContent = isOff
           ? 'Sem ficheiros offline — carrega IMPORTAR (⏎ na sidebar / botão ⇓).'
-          : 'Ainda sem ficheiros — carrega IMPORTAR (⏎ na sidebar / botão ⇓).';
+          : 'Biblioteca vazia — usa a lupa para procurar uma música; quando a tocares fica guardada aqui.';
         h1.parentElement.appendChild(hint);
       }
     } catch (e) {}
