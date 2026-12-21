@@ -1,6 +1,6 @@
-/* TOC service worker v111 */
-const CACHE = 'toc-v92';
-const ASSETS = ['./', './index.html', './styles.css?v=3', './bundle.js?v=24', './links.js?v=6', './player-bridge.js?v=118', './manifest.webmanifest', './toc_slogan_5.png'];
+/* TOC service worker v113 */
+const CACHE = 'toc-v94';
+const ASSETS = ['./', './index.html', './styles.css?v=3', './bundle.js?v=24', './links.js?v=6', './player-bridge.js?v=120', './manifest.webmanifest', './toc_slogan_5.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()).catch(() => {}));
 });
@@ -12,6 +12,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return; // streams vêm da net
   if (url.pathname.startsWith('/api/')) return; // API sempre rede — nunca cachear
+  /* áudio do catálogo: sempre rede (Range/seek); nunca guardar MP3 no Cache Storage */
+  if (url.pathname.startsWith('/catalog/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(url.pathname)) return;
   // Navegação: tenta rede primeiro, cai para cache
   if (e.request.mode === 'navigate') {
     e.respondWith(

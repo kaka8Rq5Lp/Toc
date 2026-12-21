@@ -1,7 +1,17 @@
 node_modules/
 npm-debug.log
+.env
+.env.local
+catalog/audio/
+catalog/covers/
+toc.db
+toc.db-*
+*.db-wal
+*.db-shm
 bin/yt-dlp
 bin/yt-dlp.exe
+bin/cloudflared.exe
+bin/cloudflared
 *.bak-*
 *.pending
 *.pre-fix

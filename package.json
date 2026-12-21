@@ -5,9 +5,16 @@
   "description": "TOC — player de música local & offline",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "import:supabase": "node scripts/import-supabase.js",
+    "db:scan": "node scripts/scan-library.js",
+    "db:import": "node scripts/import-catalog.js",
+    "db:tunnel": "node scripts/tunnel.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "music-metadata": "^12.3.2"
   }
 }

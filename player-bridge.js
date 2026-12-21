@@ -61,6 +61,7 @@
   var sheetQi = -1;
   var sheetName = '';
   var webResults = [];
+  var catalogAll = [];
   var lastQuery = '';
   var lib = [];
   var libURL = {};
@@ -241,8 +242,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.  tocBridgeV = 118; /* layout periódico 
- + seek cola na hora */
+  window.tocBridgeV = 120; /* layout periódico + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
     now = { title: title || '?', artist: artist || '', cover: cover || 'toc_slogan_5.png' };
@@ -559,8 +559,15 @@
   }
 
   /* ---------- resolução YouTube (cópia toca_web) ---------- */
+  function isDirectAudioUrl(u) {
+    var s = String(u || '');
+    if (!/^https?:\/\//i.test(s)) return false;
+    if (/\.(mp3|m4a|aac|ogg|oga|wav|flac)([?#]|$)/i.test(s)) return true;
+    return /supabase\.co\/storage\/|r2\.dev|backblazeb2\.com|githubusercontent\.com|github\.com\/[^/]+\/[^/]+\/releases\/download\//i.test(s);
+  }
   function proxify(su) {
     if (!su) return '';
+    if (isDirectAudioUrl(su)) return su;
     return /^https?:\/\//i.test(su) && !/dzcdn|archive\.org/i.test(su) ? '/api/proxy-audio?url=' + encodeURIComponent(su) : su;
   }
   function resolveStream(title, artist, url, dur) {
@@ -1067,16 +1074,35 @@
     try { webAdd({ kind: 'web', ref: { title: ref.title, uploader: ref.uploader, thumbnail: ref.thumbnail, url: ref.url, original_url: ref.original_url, source: ref.source, duration: ref.duration || 0 } }); } catch (e) {}
     try { if (typeof renderLibPanel === 'function') renderLibPanel(); } catch (e) {}
     try { if (sheet && sheet.style.display === 'block') renderSheet(); } catch (e) {}
-    var isDeezer = /dzcdn\.net/i.test(ref.url || '');
-    var isDirect = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i.test(ref.url || '');
+    var refUrl = ref.url || '';
+    var isDeezer = /dzcdn\.net/i.test(refUrl);
+    var isDirect = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i.test(refUrl);
     var ytVid = ytIdFromUrl(ref.original_url || ref.url || '') || (ref.source === 'youtube' ? ytIdFromUrl(ref.url || '') : '');
+    var isCatalog = false;
+    try {
+      var uRef = new URL(refUrl || ref.original_url || '', location.href);
+      isCatalog = uRef.origin === location.origin && /^\/catalog\//i.test(uRef.pathname);
+    } catch (eU) {}
+    var isOwnAudio = isCatalog || isDirectAudioUrl(refUrl);
     renderSheet();
     openNowPlayingView();
-    if (ytVid) {
-      /* música exacta: IFrame YouTube no browser do utilizador (não passa pelo Render) */
+    /* catálogo local/Supabase/GitHub Releases: toca já, sem passar pelo /api/stream */
+    if (isOwnAudio && refUrl) {
       lastDemoId = 0;
       if (myGen !== playGen) return;
-      ytPlay(ytVid, wkey, 0);
+      assignSrc(refUrl, wkey);
+      SND.play().catch(function () { toast('Carrega play para ouvir'); });
+      return;
+    }
+    /* YouTube desligado: se só há link YouTube, procura a faixa no catálogo local */
+    if (ytVid || !refUrl) {
+      lastDemoId = 0;
+      catalogLookup(ref.title, ref.uploader, function (hit) {
+        if (myGen !== playGen) return;
+        if (!hit) { failPause('YouTube desativado — faixa não encontrada na biblioteca local'); return; }
+        assignSrc(hit.url, wkey);
+        SND.play().catch(function () { toast('Carrega play para ouvir'); });
+      });
       return;
     }
     if (isDirect && ref.url && !isDeezer) {
@@ -1205,6 +1231,17 @@
           toast('Stream expirou — a resolver de novo…');
           var rk = currentKey;
           var rGen = playGen;
+          var refUrl = cur.ref.url || '';
+          var refYt = ytIdFromUrl(cur.ref.original_url || refUrl) || cur.ref.source === 'youtube';
+          if (refYt || !refUrl) {
+            catalogLookup(cur.ref.title, cur.ref.uploader, function (hit) {
+              if (currentKey !== rk || rGen !== playGen) return;
+              if (!hit) { failPause('YouTube desativado — faixa não encontrada na biblioteca local'); return; }
+              assignSrc(hit.url, rk);
+              SND.play().catch(function () {});
+            });
+            return;
+          }
           resolveStream(cur.ref.title, cur.ref.uploader, /dzcdn\.net/i.test(cur.ref.url || '') ? '' : (cur.ref.original_url || cur.ref.url || ''), cur.ref.duration || 0).then(function (su) {
             var src = proxify(su);
             if (!src || currentKey !== rk || rGen !== playGen) return;
@@ -1693,6 +1730,63 @@
     if (t.kind === 'web') return (t.ref && t.ref.title ? t.ref.title + ' — ' + (t.ref.uploader || '') : 'Resultado web');
     for (var i = 0; i < lib.length; i++) if (lib[i].lid === t.lid) return lib[i].name;
     return 'Ficheiro local';
+  }
+
+  /* catálogo online do TOC: entra na Biblioteca como faixas "Online" */
+  function catalogMatchTitle(ref) {
+    var nt = norm(ref && ref.title), na = norm(ref && ref.uploader);
+    for (var i = 0; i < catalogAll.length; i++) {
+      var c = catalogAll[i];
+      if (!c || !c.src) continue;
+      var ct = norm(c.title), ca = norm(c.artist);
+      if (!nt || ct !== nt) continue;
+      if (!na || !ca || ca.indexOf(na) !== -1 || na.indexOf(ca) !== -1) return c;
+    }
+    return null;
+  }
+  function loadCatalog() {
+    fetch('/api/catalog').then(function (r) { return r.json(); }).then(function (d) {
+      catalogAll = ((d && d.results) || []).filter(function (c) { return c && c.src; });
+      catalogAll.sort(function (a, b) {
+        return String(a.artist || '').localeCompare(String(b.artist || ''), 'pt') || String(a.title || '').localeCompare(String(b.title || ''), 'pt');
+      });
+      var changed = false;
+      /* links YouTube antigos guardados: aponta para a mesma faixa no catálogo */
+      for (var w = 0; w < weblib.length; w++) {
+        var wt = weblib[w] && weblib[w].track;
+        if (!wt || wt.kind !== 'web' || !wt.ref) continue;
+        var oldUrl = wt.ref.url || wt.ref.original_url || '';
+        if (!/youtube\.com|youtu\.be/i.test(oldUrl) && wt.ref.source !== 'youtube') continue;
+        var hit = catalogMatchTitle(wt.ref);
+        if (!hit) continue;
+        wt.ref.url = hit.src;
+        wt.ref.original_url = hit.src;
+        wt.ref.source = 'catalog';
+        wt.ref.duration = hit.duration || 0;
+        changed = true;
+      }
+      for (var i = 0; i < catalogAll.length; i++) {
+        var c = catalogAll[i];
+        if (libHasTitle(c.title)) continue;
+        var ref = { kind: 'web', ref: { title: c.title || 'Sem título', uploader: c.artist || '', thumbnail: c.cover || 'toc_slogan_5.png', url: c.src, original_url: c.src, source: 'catalog', duration: c.duration || 0 } };
+        if (weblibHas(ref) < 0) { weblib.push({ track: ref, fav: false }); changed = true; }
+      }
+      if (changed) { webSave(); try { syncGlobals(); } catch (e) {} }
+      try { renderSheet(); } catch (e) {}
+    }).catch(function () {});
+  }
+
+  /* YouTube desligado: procura a mesma faixa no catálogo local do servidor */
+  function catalogLookup(title, artist, cb) {
+    var q = ((title || '') + ' ' + (artist || '')).trim();
+    if (!q) { cb(null); return; }
+    fetch('/api/search?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (d) {
+      var rs = (d && d.results) || [];
+      for (var i = 0; i < rs.length; i++) {
+        if (rs[i] && rs[i].source === 'catalog' && rs[i].url) { cb(rs[i]); return; }
+      }
+      cb(null);
+    }).catch(function () { cb(null); });
   }
 
   /* ---------- busca real ---------- */
@@ -2703,10 +2797,15 @@
     openNowPlayingView();
   };
   window.tocPlayAllLocal = function (shuffle) {
-    if (!lib.length) { toast('Ainda sem ficheiros — carrega IMPORTAR'); openSheet('lib'); return; }
     var q = lib.map(function (f) { return { kind: 'local', lid: f.lid }; });
+    for (var i = 0; i < catalogAll.length; i++) {
+      var c = catalogAll[i];
+      if (!c || !c.src || libHasTitle(c.title)) continue;
+      q.push({ kind: 'web', ref: { title: c.title || 'Sem título', uploader: c.artist || '', thumbnail: c.cover || 'toc_slogan_5.png', url: c.src, original_url: c.src, source: 'catalog', duration: c.duration || 0 } });
+    }
+    if (!q.length) { toast('Ainda sem ficheiros — carrega IMPORTAR'); openSheet('lib'); return; }
     var qi = (shuffle || shuffleOn) ? Math.floor(Math.random() * q.length) : 0;
-    playItem(q[qi], q, qi, 'Biblioteca local');
+    playItem(q[qi], q, qi, 'Biblioteca TOC');
     openNowPlayingView();
   };
   window.tocPlayFav = function (wix) {
@@ -4128,14 +4227,27 @@
         var ref = t.ref, wkey = trackKey(t), myGen = playGen;
         setNow(ref.title || 'Resultado', ref.uploader || '', ref.thumbnail || '', false, ref.duration || 0);
         try { document.title = now.title + ' — TOC'; } catch (e) {}
-        var isArchive = /archive\.org/i.test(ref.url || '');
-        var ytid = ytIdFromUrl(ref.original_url || ref.url || '');
-        if (ytid) {
-          /* F5 exacto: YouTube retoma pausado EXACTAMENTE onde parou (autoplay com som é bloqueado) */
-          try { stopAudioNow(); } catch (eSN) {}
-          ytPlay(ytid, wkey, st.cur || 0);
-          playReq = false;
-          try { paintBar(); } catch (ePB) {}
+        var refUrl = ref.url || '';
+        var isArchive = /archive\.org/i.test(refUrl);
+        var ytid = ytIdFromUrl(ref.original_url || refUrl);
+        var isCatalog = false;
+        try {
+          var uRef = new URL(refUrl || ref.original_url || '', location.href);
+          isCatalog = uRef.origin === location.origin && /^\/catalog\//i.test(uRef.pathname);
+        } catch (eU) {}
+        if ((isCatalog || isDirectAudioUrl(refUrl)) && refUrl) {
+          assignSrc(refUrl, wkey);
+          try { SND.pause(); } catch (e) {}
+          seekWhenReady(st.cur);
+        } else if (ytid || !refUrl || ref.source === 'youtube') {
+          /* YouTube desligado: retoma a mesma faixa a partir da biblioteca local */
+          catalogLookup(ref.title, ref.uploader, function (hit) {
+            if (!hit || myGen !== playGen || _restored !== true) return;
+            if (trackKey(t) !== wantKey()) return;
+            assignSrc(hit.url, wkey);
+            try { SND.pause(); } catch (e) {}
+            seekWhenReady(st.cur);
+          });
         } else if (isArchive && ref.url) {
           assignSrc(ref.url, wkey);
           try { SND.pause(); } catch (e) {}
@@ -4237,6 +4349,7 @@
   ensureBar();
   try { bulkWatch(); } catch (e) {}
   loadLib();
+  loadCatalog();
   syncFavsFromReact();
   syncGlobals();
   runHooks();

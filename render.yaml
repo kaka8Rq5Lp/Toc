@@ -3,7 +3,7 @@ services:
     name: toc
     runtime: node
     plan: free
-    buildCommand: mkdir -p bin && curl -L --fail -o bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux && chmod +x bin/yt-dlp && bin/yt-dlp --version && npm install
+    buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
@@ -11,3 +11,13 @@ services:
         value: 20.18.0
       - key: JAMENDO_CLIENT_ID
         value: b0b12923
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: toc-audio
+      - key: TOC_AUDIO_BASE
+        sync: false
+      - key: TOC_CATALOG_LIMIT
+        value: "500"

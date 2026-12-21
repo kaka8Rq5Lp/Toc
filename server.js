@@ -4,9 +4,12 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { execFile } = require('child_process');
+const { loadEnv } = require('./env');
 
 const ROOT = __dirname;
+loadEnv(path.join(ROOT, '.env'));
 const PORT = Number(process.env.PORT) || 3001;
+const TOC_DB_FILE = path.resolve(ROOT, process.env.TOC_DB || 'toc.db');
 const YTDLP = path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
 
 /* ---------- helpers API (cópia da estrutura toca_web) ---------- */
@@ -63,27 +66,164 @@ async function ytResolve(args, timeoutMs) {
   }
   return '';
 }
-/* ---------- Catálogo próprio ---------- */
+/* ---------- Catálogo próprio (Supabase + fallback catalog.json) ---------- */
 const CATALOG_FILE = path.join(ROOT, 'catalog', 'catalog.json');
+const SUPABASE_URL = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const SUPABASE_ANON_KEY = String(process.env.SUPABASE_ANON_KEY || '').trim();
+const SUPABASE_BUCKET = String(process.env.SUPABASE_BUCKET || 'toc-audio').trim();
+const TOC_AUDIO_BASE = String(process.env.TOC_AUDIO_BASE || '').replace(/\/+$/, '');
+const TOC_CATALOG_LIMIT = Math.max(1, Math.min(Number(process.env.TOC_CATALOG_LIMIT) || 500, 5000));
 let TOC_CATALOG = [];
-function loadCatalog() {
+let TOC_CATALOG_SOURCE = 'json';
+let catalogReady = Promise.resolve();
+let TOC_DB = null;      /* SQLite local (toc.db) quando existe */
+let TOC_USE_DB = false;
+
+function audioBase() {
+  if (TOC_AUDIO_BASE) return TOC_AUDIO_BASE;
+  if (!SUPABASE_URL) return '';
+  return SUPABASE_URL + '/storage/v1/object/public/' + encodeURIComponent(SUPABASE_BUCKET);
+}
+function audioUrl(p) {
+  const s = String(p || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  const base = audioBase();
+  if (!base) return s;
+  return base + '/' + s.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+}
+function mapDbTrack(r) {
+  return {
+    id: String(r.id || ''),
+    title: r.title || 'Sem título',
+    artist: r.artist || '',
+    album: r.album || '',
+    duration: Number(r.duration) || 0,
+    cover: r.cover || '',
+    src: audioUrl(r.audio_path),
+    tags: Array.isArray(r.tags) ? r.tags : [],
+  };
+}
+/* Faixa vinda da DB local: o áudio é servido por /catalog/audio/<id> (Range fica no servidor). */
+function dbTrack(r) {
+  return {
+    id: String(r.id || ''),
+    title: r.title || 'Sem título',
+    artist: r.artist || '',
+    album: r.album || '',
+    duration: Number(r.duration) || 0,
+    cover: r.cover || '',
+    src: '/catalog/audio/' + encodeURIComponent(r.id),
+    tags: Array.isArray(r.tags) ? r.tags : [],
+  };
+}
+function sbConfigured() { return !!(SUPABASE_URL && SUPABASE_ANON_KEY); }
+async function sbGet(pathname) {
+  const r = await fetch(SUPABASE_URL + pathname, {
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!r.ok) throw new Error('Supabase ' + r.status + ': ' + (await r.text()).slice(0, 180));
+  return r;
+}
+async function fetchDbCatalog() {
+  const out = [];
+  const page = Math.min(1000, TOC_CATALOG_LIMIT);
+  const select = 'select=id,title,artist,album,duration,cover,audio_path,tags';
+  for (let offset = 0; offset < TOC_CATALOG_LIMIT; offset += page) {
+    const limit = Math.min(page, TOC_CATALOG_LIMIT - offset);
+    const r = await sbGet('/rest/v1/tracks?' + select + '&order=artist.asc,title.asc&limit=' + limit + '&offset=' + offset);
+    const rows = await r.json();
+    out.push(...rows.map(mapDbTrack));
+    if (rows.length < limit) break;
+  }
+  return out;
+}
+async function searchDbCatalog(q, limit) {
+  const r = await fetch(SUPABASE_URL + '/rest/v1/rpc/search_tracks', {
+    method: 'POST',
+    headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ q: String(q || '').trim(), max_rows: limit }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!r.ok) throw new Error('Supabase RPC ' + r.status + ': ' + (await r.text()).slice(0, 180));
+  const rows = await r.json();
+  return Array.isArray(rows) ? rows.map(mapDbTrack) : [];
+}
+function loadCatalogJson() {
   try {
-    if (fs.existsSync(CATALOG_FILE)) {
-      const raw = fs.readFileSync(CATALOG_FILE, 'utf8');
-      TOC_CATALOG = JSON.parse(raw) || [];
-      console.log('[catalog] carregado:', TOC_CATALOG.length, 'faixas');
-    } else {
-      TOC_CATALOG = [];
-      console.log('[catalog] sem catalog.json');
-    }
+    if (!fs.existsSync(CATALOG_FILE)) return [];
+    return JSON.parse(fs.readFileSync(CATALOG_FILE, 'utf8')) || [];
   } catch (e) {
-    console.error('[catalog] erro:', e.message);
-    TOC_CATALOG = [];
+    console.error('[catalog] json erro:', e.message);
+    return [];
   }
 }
-loadCatalog();
+function loadCatalog() {
+  const json = loadCatalogJson();
+  TOC_CATALOG = json;
+  TOC_CATALOG_SOURCE = 'json';
+  console.log('[catalog] json:', json.length, 'faixas');
+
+  /* 1º: base de dados local SQLite (milhares/milhões de faixas sem carregar tudo em memória) */
+  try {
+    if (fs.existsSync(TOC_DB_FILE)) {
+      const { openDb } = require('./db');
+      TOC_DB = openDb(TOC_DB_FILE);
+      const n = TOC_DB.count();
+      if (n > 0) {
+        TOC_USE_DB = true;
+        TOC_CATALOG_SOURCE = 'sqlite';
+        console.log('[catalog] SQLite:', n, 'faixas ->', TOC_DB_FILE);
+        return Promise.resolve();
+      }
+      console.log('[catalog] SQLite vazio — a usar catalog.json');
+    }
+  } catch (e) {
+    TOC_DB = null;
+    TOC_USE_DB = false;
+    console.error('[catalog] SQLite indisponível:', e.message, '— fallback json/supabase');
+  }
+
+  if (!sbConfigured()) {
+    console.log('[catalog] Supabase não configurado — modo local');
+    return Promise.resolve();
+  }
+  return fetchDbCatalog().then((rows) => {
+    if (rows.length) {
+      TOC_CATALOG = rows;
+      TOC_CATALOG_SOURCE = 'supabase';
+      console.log('[catalog] Supabase:', rows.length, 'faixas');
+    } else {
+      console.warn('[catalog] Supabase vazio — a usar catalog.json');
+    }
+  }).catch((e) => console.error('[catalog] Supabase indisponível:', e.message, '— fallback json'));
+}
+catalogReady = loadCatalog();
 function normCat(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function catalogHits(q, limit) {
+  const words = normCat(q).split(' ').filter((w) => w.length >= 2);
+  return TOC_CATALOG.filter((x) => {
+    if (!words.length) return true;
+    const hay = normCat((x.title || '') + ' ' + (x.artist || '') + ' ' + (x.album || '') + ' ' + ((x.tags || []).join(' ')));
+    return words.every((w) => hay.includes(w));
+  }).slice(0, limit);
+}
+async function searchOwnCatalog(q, limit, offset) {
+  await catalogReady;
+  limit = Math.max(1, Number(limit) || 40);
+  offset = Math.max(0, Number(offset) || 0);
+  if (TOC_USE_DB && TOC_DB) {
+    try { return TOC_DB.search(q, limit, offset).map(dbTrack); }
+    catch (e) { console.error('[catalog] busca SQLite:', e.message); }
+  }
+  if (TOC_CATALOG_SOURCE === 'supabase') {
+    try { return await searchDbCatalog(q, limit); }
+    catch (e) { console.error('[catalog] busca Supabase:', e.message); }
+  }
+  return catalogHits(q, offset + limit).slice(offset);
 }
 
 /* todas as linhas de output (p/ listar durações de vários resultados) */
@@ -332,6 +472,9 @@ function searchCacheSet(q, results) {
 /* URLs diretas licenciadas tocam sem "resolver" (sem voltas) */
 const DIRECT_RE = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i;
 function isDirectLicensed(u) { return DIRECT_RE.test(String(u || '')); }
+function isAudioUrl(u) {
+  return /^https?:\/\//i.test(String(u || '')) && /\.(mp3|m4a|aac|ogg|oga|wav|flac)(\?|#|$)/i.test(String(u || ''));
+}
 /* similaridade título+artista: o lookup de áudio NUNCA pode trocar a música
    (capa certa + áudio errado). Exige título parecido, senão devolve vazio. */
 function nrmSim(s) {
@@ -609,33 +752,32 @@ async function fetchLyrics(track, artist, dur) {
 
 async function handleApi(req, res, url, p) {
   if (p === '/api/catalog') {
-    return json(res, { results: TOC_CATALOG }, 200, req);
+    await catalogReady;
+    const q = (url.searchParams.get('q') || '').trim();
+    const limit = Math.max(0, Number(url.searchParams.get('limit')) || 0);
+    const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+    const total = TOC_USE_DB && TOC_DB ? TOC_DB.count() : TOC_CATALOG.length;
+    let results;
+    if (q) results = await searchOwnCatalog(q, limit || 40, offset);
+    else if (TOC_USE_DB && TOC_DB) results = TOC_DB.list(limit || 5000, offset).map(dbTrack);
+    else results = limit ? TOC_CATALOG.slice(offset, offset + limit) : TOC_CATALOG.slice(offset);
+    return json(res, { results, source: TOC_CATALOG_SOURCE, total, limit, offset }, 200, req);
   }
   if (p === '/api/catalog/search') {
     const q = (url.searchParams.get('q') || '').trim();
-    if (!q) return json(res, { results: TOC_CATALOG.slice(0, 40) }, 200, req);
-    const nq = normCat(q);
-    const words = nq.split(' ').filter(w => w.length >= 2);
-    const out = TOC_CATALOG.filter(x => {
-      const hay = normCat((x.title || '') + ' ' + (x.artist || '') + ' ' + (x.album || '') + ' ' + ((x.tags || []).join(' ')));
-      if (!words.length) return true;
-      return words.every(w => hay.includes(w));
-    }).slice(0, 40);
-    return json(res, { results: out }, 200, req);
+    const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit')) || 40, 200));
+    const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
+    const out = await searchOwnCatalog(q, limit, offset);
+    return json(res, { results: out, source: TOC_CATALOG_SOURCE, limit, offset }, 200, req);
   }
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json(res, { error: 'Query vazia' }, 400);
     const cached = searchCacheGet(q);
     if (cached) return json(res, { results: cached, cached: true }, 200, req);
-    /* Catálogo próprio em primeiro; depois YouTube */
-    const nq = normCat(q);
-    const words = nq.split(' ').filter(w => w.length >= 2);
-    const catHits = TOC_CATALOG.filter(x => {
-      const hay = normCat((x.title || '') + ' ' + (x.artist || '') + ' ' + (x.album || '') + ' ' + ((x.tags || []).join(' ')));
-      if (!words.length) return true;
-      return words.every(w => hay.includes(w));
-    }).slice(0, 20).map(x => ({
+    /* Catálogo próprio (Supabase ou JSON local) */
+    const catRows = await searchOwnCatalog(q, 20);
+    const catHits = catRows.map(x => ({
       id: 'toc_' + x.id,
       title: x.title || 'Sem título',
       uploader: x.artist || '',
@@ -649,11 +791,8 @@ async function handleApi(req, res, url, p) {
       kind: 'catalog',
       is_preview: false
     }));
-    const cap = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r([]), ms || 6000))]);
-    const jobs = [];
-    if (url.searchParams.get('yt') !== '0') jobs.push(cap(searchYoutube(q, 10).catch(() => [])));
-    const [youtube] = await Promise.all(jobs);
-    const results = [...catHits, ...(youtube || [])];
+    /* MODO BIBLIOTECA LOCAL: só catálogo próprio — YouTube desligado */
+    const results = catHits;
     searchCacheSet(q, results);
     return json(res, { results }, 200, req);
   }
@@ -671,29 +810,15 @@ async function handleApi(req, res, url, p) {
     const artist = url.searchParams.get('artist') || '';
     if (!original && !title) return json(res, { error: 'URL vazio' }, 400);
     const ok = (streamUrl) => json(res, { url: original, stream_url: streamUrl, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
-    /* SEM VOLTAS: URL licenciada toca direto, sem resolver nada */
-    if (original && isDirectLicensed(original)) return ok(original);
+    /* CATÁLOGO PRÓPRIO: só toca o que está na biblioteca local.
+       Nunca inventa faixas nem devolve previews de fontes externas. */
+    if (original && (isDirectLicensed(original) || isAudioUrl(original) ||
+        original.startsWith('/catalog/audio/') || original.startsWith('/audio/'))) return ok(original);
+    /* YouTube desligado: nunca resolver nem devolver stream do YouTube */
     const isYt = /youtube\.com|youtu\.be/i.test(original);
-    /* Cliente toca YouTube via IFrame (não precisa de stream_url).
-       ?yt=1 tenta extrair stream directo (extra; falha às vezes no Render). */
-    if (isYt && original) {
-      if (url.searchParams.get('yt') === '1') {
-        const direct = await resolveYoutubeStream(ytIdFromUrl(original));
-        if (direct) return ok(direct);
-      }
-      return ok('');
-    }
-    const query = (title + ' ' + artist).trim();
-    if (!original && query) {
-      /* lookup rápido SÓ em fontes licenciadas (sem YouTube) + scoring:
-         nunca trocar a música (capa certa + eletrónica errada) */
-      const [jm, it, dz] = await Promise.all([searchJamendo(query, 4).catch(() => []), searchItunes(query, 4).catch(() => []), searchDeezer(query, 4).catch(() => [])]);
-      const pick = pickBestAudio([...jm, ...it, ...dz], title, artist);
-      if (pick && pick.url) return json(res, { url: original, stream_url: pick.url, title: pick.title, uploader: pick.uploader, duration: pick.duration || 0, duration_str: pick.duration_str || '--:--', thumbnail: pick.thumbnail || '' });
-      return ok('');
-    }
-    /* nunca devolver watch URL do YouTube como stream (o browser não toca HTML) */
-    return ok(isYt ? '' : original);
+    if (isYt) return ok('');
+    /* URL desconhecida/sem ficheiro: não há fallback externo (nada de resultados aleatórios) */
+    return ok(/^https?:\/\//i.test(original) ? original : '');
   }
   if (p === '/api/proxy-audio') {
     const target = url.searchParams.get('url') || '';
@@ -733,10 +858,60 @@ const TYPES = {
 };
 
 const IMMUTABLE = new Set(['bundle.js', 'styles.css', 'links.js', 'player-bridge.js', 'toc_slogan_5.png']);
+const MEDIA_EXT = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.mp4', '.webm', '.aac', '.flac']);
 
 function send(res, code, body, type, req, cache) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
   sendRaw(res, code, buf, type, req, cache);
+}
+
+/* HTTP Range: essencial para MP3 grandes (seek/streaming no browser, sobretudo iOS) */
+function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
+  if (!m) return null;
+  let start = m[1] === '' ? null : parseInt(m[1], 10);
+  let end = m[2] === '' ? null : parseInt(m[2], 10);
+  if (start == null && end == null) return null;
+  if (start == null) {
+    const n = Math.min(end, size);
+    start = size - n;
+    end = size - 1;
+  } else if (end == null || end >= size) {
+    end = size - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= size || end < start) return { invalid: true };
+  return { start, end };
+}
+function streamFile(req, res, file, st, ext, cache) {
+  const headers = {
+    'Content-Type': TYPES[ext] || 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'media=(self)',
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': cache || 'public, max-age=86400',
+  };
+  const r = req.headers.range ? parseRange(req.headers.range, st.size) : null;
+  if (r && r.invalid) {
+    headers['Content-Range'] = 'bytes */' + st.size;
+    res.writeHead(416, headers);
+    return res.end();
+  }
+  if (r) {
+    headers['Content-Range'] = 'bytes ' + r.start + '-' + r.end + '/' + st.size;
+    headers['Content-Length'] = r.end - r.start + 1;
+    res.writeHead(206, headers);
+    if (req.method === 'HEAD') return res.end();
+    const s = fs.createReadStream(file, { start: r.start, end: r.end });
+    s.on('error', () => { try { res.destroy(); } catch (e) {} });
+    return s.pipe(res);
+  }
+  headers['Content-Length'] = st.size;
+  res.writeHead(200, headers);
+  if (req.method === 'HEAD') return res.end();
+  const s = fs.createReadStream(file);
+  s.on('error', () => { try { res.destroy(); } catch (e) {} });
+  s.pipe(res);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -754,31 +929,66 @@ const server = http.createServer(async (req, res) => {
       return json(res, { error: 'Rota API desconhecida' }, 404);
     }
 
+    // Áudio indexado na DB local: /catalog/audio/<id> (Range/seek; nunca expõe caminhos)
+    if (p.startsWith('/catalog/audio/')) {
+      await catalogReady;
+      const raw = p.slice('/catalog/audio/'.length);
+      const id = raw.replace(/\.[a-z0-9]{1,5}$/i, '');
+      const track = TOC_USE_DB && TOC_DB ? TOC_DB.byId(id) : null;
+      if (track && track.audio_path) {
+        if (/^https?:\/\//i.test(track.audio_path)) {
+          res.writeHead(302, { Location: track.audio_path });
+          return res.end();
+        }
+        return fs.stat(track.audio_path, (err, st) => {
+          if (err || !st.isFile()) return send(res, 404, 'not found', 'text/plain; charset=utf-8', req);
+          streamFile(req, res, track.audio_path, st, path.extname(track.audio_path).toLowerCase(), 'public, max-age=86400');
+        });
+      }
+      /* não está na DB -> segue para ficheiro estático normal */
+    }
+
     // Resolve ficheiro
     let rel = p === '/' ? 'index.html' : p.replace(/^\/+/, '');
     rel = path.normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '');
     let file = path.join(ROOT, rel);
 
-    fs.stat(file, (err, st) => {
-      if (!err && st.isDirectory()) file = path.join(file, 'index.html');
+    const notFoundOrSpa = () => {
+      /* áudio/media em falta NUNCA deve cair no index.html (o player recebia HTML) */
+      const extP = path.extname(p).toLowerCase();
+      const isMediaPath = MEDIA_EXT.has(extP) || p.startsWith('/catalog/');
+      const wantsHtml = /text\/html/i.test(String(req.headers.accept || '')) && !path.extname(p) && !isMediaPath;
+      if (!wantsHtml) return send(res, 404, 'not found', 'text/plain; charset=utf-8', req);
+      fs.readFile(path.join(ROOT, 'index.html'), (err3, idx) => {
+        if (err3) return send(res, 404, 'not found', 'text/plain; charset=utf-8', req);
+        sendRaw(res, 200, idx, 'text/html; charset=utf-8', req, 'no-cache');
+      });
+    };
+    const serveStaticFile = (st) => {
+      const ext = path.extname(file).toLowerCase();
+      const base = path.basename(file);
+      const cache = base === 'index.html' || ext === '.html'
+        ? 'no-cache'
+        : IMMUTABLE.has(base)
+          ? 'public, max-age=31536000, immutable'
+          : MEDIA_EXT.has(ext) ? 'public, max-age=86400' : 'public, max-age=3600';
+      if (MEDIA_EXT.has(ext)) return streamFile(req, res, file, st, ext, cache);
       fs.readFile(file, (err2, data) => {
-        if (err2) {
-          // SPA fallback: serve index.html
-          fs.readFile(path.join(ROOT, 'index.html'), (err3, idx) => {
-            if (err3) return send(res, 404, 'not found', 'text/plain; charset=utf-8', req);
-            sendRaw(res, 200, idx, 'text/html; charset=utf-8', req, 'no-cache');
-          });
-          return;
-        }
-        const ext = path.extname(file).toLowerCase();
-        const base = path.basename(file);
-        const cache = base === 'index.html' || ext === '.html'
-          ? 'no-cache'
-          : IMMUTABLE.has(base)
-            ? 'public, max-age=31536000, immutable'
-            : 'public, max-age=3600';
+        if (err2) return notFoundOrSpa();
         sendRaw(res, 200, data, TYPES[ext] || 'application/octet-stream', req, cache);
       });
+    };
+
+    fs.stat(file, (err, st) => {
+      if (!err && st.isDirectory()) {
+        file = path.join(file, 'index.html');
+        return fs.stat(file, (errD, stD) => {
+          if (errD) return notFoundOrSpa();
+          serveStaticFile(stD);
+        });
+      }
+      if (err) return notFoundOrSpa();
+      serveStaticFile(st);
     });
   } catch (e) {
     send(res, 500, 'error', 'text/plain; charset=utf-8', req);
