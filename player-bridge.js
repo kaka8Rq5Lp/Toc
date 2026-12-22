@@ -54,7 +54,7 @@
   setupIOSAudioSession();
   try { document.addEventListener('pointerdown', setupIOSAudioSession, { once: true, passive: true }); } catch (e) {}
   /* YouTube IFrame: música exacta, corre no browser do utilizador (sem extração) */
-  var ytApiP = null, ytPlayer = null, ytOn = false, ytVid = '', ytCur = 0, ytDur = 0, ytPaused = true, ytBox = null, ytOpenBtn = null;
+  var ytApiP = null, ytPlayer = null, ytOn = false, ytVid = '', ytCur = 0, ytDur = 0, ytPaused = true, ytBox = null, ytOpenBtn = null, ytReady = false, ytSeq = 0, ytReadyTimer = null;
   var mode = 'sheet';
   var shuffleOn = false;
   var repeatMode = 'off'; // one | all | off
@@ -583,14 +583,28 @@
   function loadYtApi() {
     if (ytApiP) return ytApiP;
     ytApiP = new Promise(function (resolve, reject) {
-      if (window.YT && window.YT.Player) { resolve(window.YT); return; }
+      var done = false, timer = null;
+      function finish(fn, val) {
+        if (done) return;
+        done = true;
+        if (timer) { try { clearTimeout(timer); } catch (eT) {} }
+        if (fn === reject) ytApiP = null; /* permite nova tentativa no próximo play */
+        fn(val);
+      }
+      function ready() {
+        if (window.YT && window.YT.Player) finish(resolve, window.YT);
+        else finish(reject, new Error('yt api timeout'));
+      }
+      if (window.YT && window.YT.Player) { finish(resolve, window.YT); return; }
       var prev = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = function () { if (prev) { try { prev(); } catch (e) {} } resolve(window.YT); };
+      window.onYouTubeIframeAPIReady = function () { if (prev) { try { prev(); } catch (e) {} } ready(); };
       var s = document.createElement('script');
       s.src = 'https://www.youtube.com/iframe_api';
-      s.onerror = function () { reject(new Error('yt api')); };
+      s.onerror = function () { finish(reject, new Error('yt api')); };
+      s.onload = function () { setTimeout(ready, 50); };
       document.head.appendChild(s);
-      setTimeout(function () { if (window.YT && window.YT.Player) resolve(window.YT); }, 8000);
+      /* nunca ficar pendente para sempre (rede lenta / iframe_api bloqueado) */
+      timer = setTimeout(ready, 12000);
     });
     return ytApiP;
   }
@@ -651,7 +665,9 @@
     try {
       if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo();
     } catch (e) {}
-    ytOn = false; ytVid = ''; ytCur = 0; ytDur = 0; ytPaused = true;
+    ytSeq++; /* invalida players/promessas antigas */
+    ytOn = false; ytVid = ''; ytCur = 0; ytDur = 0; ytPaused = true; ytReady = false;
+    if (ytReadyTimer) { try { clearTimeout(ytReadyTimer); } catch (eT) {} ytReadyTimer = null; }
     try { ytBoxHide(ytBox); } catch (e) {}
   }
   function ytSeek(sec) {
@@ -670,22 +686,64 @@
   var ytBgTries = 0;
   function ytResumeBg() {
     try {
-      if (!ytOn || !playReq) return;
+      if (!ytOn || !playReq || !ytPlayer) return;
+      var ps = -1;
+      try { ps = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1; } catch (ePS0) {}
+      if (ps === 1 || ps === 3) { ytBgTries = 0; return; } /* já toca ou está a carregar */
       if (ytBgTries >= 3) { ytBgTries = 0; ytPaused = true; try { paintBar(); } catch (e) {} return; }
       ytBgTries++;
       try { ytPlayer.playVideo(); } catch (e) {}
       setTimeout(function () {
-        try { if (ytOn && playReq && ytPaused !== false) ytResumeBg(); } catch (e) {}
+        try { if (ytOn && playReq) ytResumeBg(); } catch (e) {}
       }, 1500);
     } catch (e) {}
   }
+  /* se o player restaurado nunca ficar pronto (iframe preto), recria-o com autoplay
+     ao fim de alguns segundos — o mesmo que o "seguinte" faz e que sempre resultou. */
+  function armYtReadyWatch() {
+    if (!ytOn || ytReady) return;
+    if (ytReadyTimer) { try { clearTimeout(ytReadyTimer); } catch (e) {} }
+    ytReadyTimer = setTimeout(function () {
+      ytReadyTimer = null;
+      try {
+        if (ytOn && playReq && !ytReady) {
+          var vid = ytVid, key = currentKey, pos = ytCur || 0;
+          ytPlay(vid, key, pos, true);
+        }
+      } catch (e) {}
+    }, 5000);
+  }
   function ytToggle() {
     try {
-      if (!ytPlayer || !ytOn) return false;
-      if (ytPaused) { playReq = true; ytPaused = false; ytPlayer.playVideo(); }
-      else { playReq = false; ytPaused = true; ytPlayer.pauseVideo(); }
-      ytSetState(ytCur, ytDur, ytPaused);
-      paintBar();
+      if (!ytOn) return false;
+      if (!ytPlayer) {
+        /* API/player ainda a carregar: guarda a intenção e deixa o onReady arrancar */
+        playReq = true; ytPaused = false;
+        ytSetState(ytCur, ytDur, false);
+        paintBar();
+        armYtReadyWatch();
+        return true;
+      }
+      if (ytPaused) {
+        playReq = true; ytPaused = false;
+        try { ytPlayer.playVideo(); } catch (e) {}
+        ytSetState(ytCur, ytDur, false);
+        paintBar();
+        armYtReadyWatch();
+        setTimeout(function () {
+          try {
+            if (!ytOn || !playReq) return;
+            var ps = -1;
+            try { ps = ytPlayer && ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1; } catch (ePS) {}
+            if (ps !== 1 && ps !== 3) ytResumeBg();
+          } catch (e) {}
+        }, 1200);
+      } else {
+        playReq = false; ytPaused = true;
+        try { ytPlayer.pauseVideo(); } catch (e) {}
+        ytSetState(ytCur, ytDur, true);
+        paintBar();
+      }
       return true;
     } catch (e) { return false; }
   }
@@ -723,10 +781,11 @@
         try {
           var c = ytPlayer.getCurrentTime() || 0;
           var d = ytPlayer.getDuration() || ytDur || 0;
-          /* seguro do ícone: lê o estado real (1=playing, 2=paused). Só ecrã + toggle. */
+          /* seguro do ícone: lê o estado real (1=playing, 2=paused, 5=cued). Só ecrã + toggle. */
           try {
             var ps = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
-            if (ps === 1) ytPaused = false; else if (ps === 2) ytPaused = true;
+            if (ps === 1 || ps === 3) ytPaused = false;
+            else if (ps === 2 || ps === 5 || ps === 0) ytPaused = true;
           } catch (ePS) {}
           ytCur = c; if (d) ytDur = d;
           ytSetState(ytCur, ytDur, ytPaused);
@@ -746,40 +805,54 @@
   function ytPlay(vid, wkey, seekTo, autoplay) {
     if (!vid) return;
     var myGen = playGen;
+    var mySeq = ++ytSeq;
     var shouldPlay = autoplay !== false;
     playReq = shouldPlay;
-    ytOn = true; ytVid = vid; ytCur = seekTo || 0; ytDur = 0; ytPaused = true;
+    ytOn = true; ytVid = vid; ytCur = seekTo || 0; ytDur = 0; ytPaused = true; ytReady = false;
+    if (ytReadyTimer) { try { clearTimeout(ytReadyTimer); } catch (eT) {} ytReadyTimer = null; }
     currentKey = wkey || '';
     try { lastStopT = Date.now(); } catch (eLT) {}
     try { SND.pause(); } catch (e) {}
     var box = ytBoxShow();
     try { paintBar(); } catch (ePB) {}
     loadYtApi().then(function (YT) {
-      if (myGen !== playGen) return; /* já mudou de faixa */
+      if (mySeq !== ytSeq || myGen !== playGen || !ytOn) return; /* já mudou de faixa / foi parado */
       function mkPlayer() {
         var mount = box.querySelector('#toc-yt-mount');
         if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ytBoxShow(); mount = box.querySelector('#toc-yt-mount'); }
         ytPlayer = new YT.Player(mount, {
           videoId: vid,
           width: '100%', height: '100%',
-          playerVars: { autoplay: shouldPlay ? 1 : 0, controls: 1, rel: 0, playsinline: 1, modestbranding: 1, origin: location.origin },
+          /* se o utilizador já carregou em play enquanto a API carregava, nasce a tocar */
+          playerVars: { autoplay: (playReq || shouldPlay) ? 1 : 0, controls: 1, rel: 0, playsinline: 1, modestbranding: 1, origin: location.origin },
           events: {
             onReady: function (ev) {
-              if (myGen !== playGen) { try { ev.target.stopVideo(); } catch (x) {} return; }
+              if (mySeq !== ytSeq || myGen !== playGen || !ytOn) { try { ev.target.stopVideo(); } catch (x) {} return; }
+              ytReady = true;
+              if (ytReadyTimer) { try { clearTimeout(ytReadyTimer); } catch (eT) {} ytReadyTimer = null; }
               try { ev.target.setVolume(Math.round((SND.volume || 0.8) * 100)); } catch (x) {}
               if (seekTo) { try { ev.target.seekTo(seekTo, false); ytCur = seekTo; } catch (x) {} }
-              if (playReq && shouldPlay) {
+              /* intenção ATUAL (não a do restauro): carregar em play antes do onReady toca já */
+              if (playReq) {
+                ytPaused = false;
+                ytSetState(ytCur, ytDur, false);
+                try { paintBar(); } catch (xP) {}
                 try { ev.target.playVideo(); } catch (x) {}
                 /* autoplay bloqueado no 1º call: 2ª tentativa aos 2.5s */
                 setTimeout(function () {
-                  try { if (myGen === playGen && ytOn && ytPaused && playReq) ev.target.playVideo(); } catch (x) {}
+                  try {
+                    if (mySeq === ytSeq && myGen === playGen && ytOn && playReq) {
+                      var ps = ev.target.getPlayerState ? ev.target.getPlayerState() : -1;
+                      if (ps !== 1 && ps !== 3) ev.target.playVideo();
+                    }
+                  } catch (x) {}
                 }, 2500);
               } else {
                 try { ev.target.pauseVideo(); } catch (x) {}
               }
             },
             onStateChange: function (ev) {
-              if (myGen !== playGen || !ytOn) return;
+              if (mySeq !== ytSeq || myGen !== playGen || !ytOn) return;
               try {
                 var d = ev.target.getDuration() || 0;
                 var c = ev.target.getCurrentTime() || 0;
@@ -798,7 +871,7 @@
               } catch (x) {}
             },
             onError: function (ev) {
-              if (myGen !== playGen) return;
+              if (mySeq !== ytSeq || myGen !== playGen) return;
               var code = ev && ev.data;
               var msg = 'Este vídeo não permite reprodução incorporada';
               if (code === 100) msg = 'Vídeo indisponível ou removido';
@@ -820,11 +893,11 @@
       /* watchdog: só repete playVideo() se o iframe ainda não arrancou */
       setTimeout(function () {
         try {
-          if (myGen === playGen && ytOn && ytPaused && playReq && ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+          if (mySeq === ytSeq && myGen === playGen && ytOn && playReq) ytResumeBg();
         } catch (e) {}
       }, 7000);
     }).catch(function () {
-      if (myGen !== playGen) return;
+      if (mySeq !== ytSeq || myGen !== playGen) return;
       try { ytStop(); } catch (x) {}
       failPause('Não deu para carregar o player do YouTube — verifica a ligação');
       try { paintBar(); } catch (e) {}
@@ -866,17 +939,30 @@
   }
 
   /* ---------- abre a vista grande "AGORA A TOCAR" (React) ---------- */
-  function openNowPlayingView() {
+  function openNowPlayingView(tries) {
+    tries = tries || 0;
     /* ao tocar/clicar numa faixa: fecha o painel de resultados/lista e vai para a play view
        (só UI — a lógica de reprodução não é afectada) */
     try { if (sheet) sheet.style.display = 'none'; } catch (eS) {}
     try {
       var root = rootEl();
       if (!root) return;
-      if (typeof window.tocShowNP === 'function') { window.tocShowNP(); return; }
+      if (typeof window.tocShowNP === 'function') {
+        window.tocShowNP();
+        /* grava já a play view (o save periódico só corre a cada 2s;
+           um F5 imediato ainda apanhava a vista anterior). */
+        setTimeout(function () {
+          try { if (detectViewId() === 'nowplaying') saveUIState(true); } catch (eS) {}
+        }, 500);
+        return;
+      }
       if (root.textContent.indexOf('AGORA A TOCAR') !== -1) return;
       var foot = root.querySelector('div[class*="h-[84px]"]');
-      if (!foot) return;
+      if (!foot) {
+        /* React ainda não montou: tenta outra vez em vez de ficar sem play view */
+        if (tries < 10) setTimeout(function () { try { openNowPlayingView(tries + 1); } catch (eR) {} }, 500);
+        return;
+      }
       var btns = foot.querySelectorAll('button');
       for (var i = 0; i < btns.length; i++) {
         var cls = btns[i].className || '';
@@ -888,6 +974,7 @@
           return;
         }
       }
+      if (tries < 10) setTimeout(function () { try { openNowPlayingView(tries + 1); } catch (eR) {} }, 500);
     } catch (e) {}
   }
 
@@ -1054,7 +1141,15 @@
   }
   function toggleAll() {
     try {
-      if (ytOn && ytPlayer) { ytToggle(); return true; }
+      if (ytOn) {
+        if (ytPlayer) { ytToggle(); return true; }
+        /* API/player ainda a carregar: guarda a intenção sem reiniciar a faixa (não volta a 0:00) */
+        playReq = true; ytPaused = false;
+        ytSetState(ytCur, ytDur, false);
+        paintBar();
+        armYtReadyWatch();
+        return true;
+      }
       var wk = wantKey();
       if (SND.src && currentKey === wk) {
         if (SND.paused) { playReq = true; SND.play().catch(function () {}); }
@@ -2351,6 +2446,7 @@
           '<img id="mb-cover" style="width:44px;height:44px;border-radius:6px;object-fit:cover;background:#1a1a1a;flex-shrink:0;">' +
           '<div style="min-width:0;"><div id="mb-title" style="font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TOC</div>' +
           '<div id="mb-sub" style="font-size:12px;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Pronto a tocar</div></div>' +
+          '<span id="mb-expand" title="Abrir player" style="margin-left:auto;color:#777;font-size:13px;flex-shrink:0;padding-left:8px;pointer-events:none;">&#9650;</span>' +
         '</div>' +
         '<div style="grid-column:2;justify-self:center;display:flex;align-items:center;gap:6px;flex-shrink:0;">' +
           '<button id="mb-shuf" title="Aleatório" style="width:34px;height:34px;border-radius:50%;background:transparent;border:none;color:#666;font-size:15px;cursor:pointer;">&#8646;</button>' +
@@ -2377,7 +2473,7 @@
     }
     mbar.querySelector('#mb-play').onclick = function () { toggleAll(); };
     try {
-      var openNP = function (ev) { ev && ev.stopPropagation && ev.stopPropagation(); if (window.tocShowNP) window.tocShowNP(); };
+      var openNP = function (ev) { ev && ev.stopPropagation && ev.stopPropagation(); try { openNowPlayingView(); } catch (e) {} };
       var covEl = mbar.querySelector('#mb-cover'), titEl = mbar.querySelector('#mb-title'), subEl = mbar.querySelector('#mb-sub');
       var openCell = mbar.querySelector('#mb-open');if (openCell) { openCell.style.cursor = 'pointer'; openCell.onclick = openNP; } if (covEl) { covEl.style.cursor = 'pointer'; covEl.onclick = openNP; }
       if (titEl) { titEl.style.cursor = 'pointer'; titEl.onclick = openNP; }
@@ -4137,13 +4233,18 @@
     try {
       var root = rootEl();
       if (!root) return '';
+      /* a play view troca o rótulo "AGORA A TOCAR" pelo título da faixa
+         (ensureNowPlayingTitle); a capa grande é o marcador que sobrevive. */
+      if (root.querySelector('[data-toc-song="1"]') ||
+          root.querySelector('div[class*="md:w-[420px]"]') ||
+          root.querySelector('div[class*="w-[300px]"][class*="h-[300px]"]')) return 'nowplaying';
       if (root.textContent.indexOf('AGORA A TOCAR') !== -1) return 'nowplaying';
       var btns = root.querySelectorAll('button');
       for (var i = 0; i < btns.length; i++) {
         var cls = btns[i].className || '';
         if (cls.indexOf('bg-[#ff5a1f]') === -1) continue;
-        var t = (btns[i].textContent || '').trim().toLowerCase();
-        if (t.indexOf('nicio') !== -1) return 'inicio';
+        var t = norm(btns[i].textContent || '');
+        if (t.indexOf('inicio') !== -1) return 'inicio';
         if (t.indexOf('biblioteca') !== -1) return 'biblioteca';
         if (t.indexOf('favorito') !== -1) return 'favoritos';
         if (t.indexOf('offline') !== -1) return 'offline';
@@ -4196,13 +4297,13 @@
   function clickNavView(id) {
     try {
       if (!id || id === 'nowplaying') return false;
-      var want = { inicio: 'NICIO', biblioteca: 'BIBLIOTECA', favoritos: 'FAVORITOS', offline: 'OFFLINE', playlists: 'PLAYLISTS' }[id];
+      var want = { inicio: 'inicio', biblioteca: 'biblioteca', favoritos: 'favoritos', offline: 'offline', playlists: 'playlists' }[id];
       if (!want) return false;
       var root = rootEl();
       if (!root) return false;
       var btns = root.querySelectorAll('button');
       for (var i = 0; i < btns.length; i++) {
-        if ((btns[i].textContent || '').trim().toUpperCase() === want) {
+        if (norm(btns[i].textContent || '') === want) {
           autoClick = true;
           try { btns[i].click(); } finally { autoClick = false; }
           return true;
@@ -4353,8 +4454,10 @@
       } else if (st.scr && st.scr.length) {
         setTimeout(function () { applyScrolls(st.scr); }, 900);
       }
-      /* grava já o estado "em pausa" para o próximo F5 não tentar autoplay */
-      try { saveUIState(true); } catch (eS) {}
+      /* grava já o estado "em pausa" para o próximo F5 não tentar autoplay.
+         na play view não: a vista ainda vai mudar (openNowPlayingView) e
+         gravar "inicio" por cima estragava o restauro. O save periódico trata. */
+      if (st.view !== 'nowplaying') { try { saveUIState(true); } catch (eS) {} }
     } catch (e) { _restored = true; }
   }
   setInterval(function () { try { saveUIState(false); } catch (e) {} }, 2000);
@@ -4366,10 +4469,13 @@
     try {
       if (!playReq) return;
       if (ytOn) {
-        if (ytPaused && ytPlayer && ytPlayer.playVideo) {
-          ytBgTries = 0;
-          try { ytPlayer.playVideo(); } catch (e) {}
-          try { setMsState('playing'); } catch (e2) {}
+        if (playReq && ytPlayer && ytPlayer.playVideo) {
+          var psY = -1;
+          try { psY = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1; } catch (ePSY) {}
+          if (psY !== 1 && psY !== 3) {
+            ytBgTries = 0;
+            try { ytPlayer.playVideo(); } catch (e) {}
+          }
         }
         return;
       }
@@ -4405,7 +4511,7 @@
       try {
         var ov = document.createElement('div');
         ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0a0a0a;color:#fff;display:flex;align-items:center;justify-content:center;font-family:Inter,system-ui,sans-serif;font-weight:800;font-size:16px;';
-        ov.textContent = 'A zerar tudo…';
+        ov.textContent = 'A carregar…';
         document.documentElement.appendChild(ov);
       } catch (e) {}
       ['toc.favs', 'toc.libfavs', 'toc.weblib.v1', 'toca.weblib.v1', 'toc.uiState', 'toc.recent', 'toc.hist', 'toca.playlists.v1', 'toc.covers', 'toc.durs', 'toca.weblib.migrated'].forEach(function (k) {
