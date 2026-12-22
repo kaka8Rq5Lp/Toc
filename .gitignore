@@ -1,4 +1,7 @@
 node_modules/
+
+# site empacotado para a app nativa (gerado por scripts/build-www.js)
+www/
 npm-debug.log
 .env
 .env.local

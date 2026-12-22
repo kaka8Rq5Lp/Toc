@@ -983,6 +983,12 @@ const server = http.createServer(async (req, res) => {
     // Healthcheck Render
     if (p === '/healthz' || p === '/health') return send(res, 200, 'ok', 'text/plain; charset=utf-8');
 
+    // APK Android mais recente (mesmo esquema da APlaca: /download/android -> GitHub Releases)
+    if (p === '/download/android') {
+      res.writeHead(302, { Location: 'https://github.com/kaka8Rq5Lp/Toc/releases/latest/download/Toc.apk', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+
     // API real (busca/stream/proxy) — estrutura copiada do toca_web
     if (p.startsWith('/api/')) {
       try { const handled = await handleApi(req, res, url, p); if (handled !== false) return; }

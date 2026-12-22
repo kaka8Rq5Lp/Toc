@@ -10,9 +10,10 @@
     "db:scan": "node scripts/scan-library.js",
     "db:import": "node scripts/import-catalog.js",
     "db:tunnel": "node scripts/tunnel.js",
-    "cap:sync": "cap sync",
-    "cap:sync:android": "cap sync android",
-    "cap:sync:ios": "cap sync ios",
+    "build:www": "node scripts/build-www.js",
+    "cap:sync": "node scripts/build-www.js && cap sync",
+    "cap:sync:android": "node scripts/build-www.js && cap sync android",
+    "cap:sync:ios": "node scripts/build-www.js && cap sync ios",
     "cap:open:android": "cap open android",
     "cap:open:ios": "cap open ios"
   },

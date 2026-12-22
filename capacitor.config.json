@@ -21,11 +21,6 @@
       "initialViewportFitValueHint": "cover"
     }
   },
-  "server": {
-    "url": "https://toc-l8np.onrender.com",
-    "errorPath": "index.html",
-    "androidScheme": "https"
-  },
   "ios": {
     "contentInset": "never",
     "allowsLinkPreview": false

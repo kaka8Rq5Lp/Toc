@@ -20,6 +20,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build local web bundle (www/)
+        run: node scripts/build-www.js
+
       - name: Sync Capacitor
         run: npx cap sync ios
 

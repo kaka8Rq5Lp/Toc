@@ -1,6 +1,19 @@
 <!DOCTYPE html>
 <html lang="pt">
 <head>
+  <script>
+    /* App nativa (Capacitor): os ficheiros do site vão dentro do APK (www/),
+       a API e o YouTube continuam no Render. No browser nada disto se aplica. */
+    (function () {
+      try {
+        var native = (location.protocol === 'https:' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1')) || location.protocol === 'capacitor:';
+        if (native) {
+          window.TOC_NATIVE = true;
+          window.TOC_API_BASE = 'https://toc-l8np.onrender.com';
+        }
+      } catch (e) {}
+    })();
+  </script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>TOC — Música Local & Offline</title>
@@ -36,7 +49,7 @@
   <link rel="apple-touch-startup-image" href="/splash/splash-750x1334.png" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
   <link rel="apple-touch-startup-image" href="/splash/splash-640x1136.png" media="screen and (device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://images.unsplash.com">
@@ -571,7 +584,8 @@
   </script>
   <script src="bundle.js?v=26" defer></script>
   <script src="links.js?v=6" defer></script>
-  <script src="player-bridge.js?v=129" defer></script>
+  <script src="install.js?v=1" defer></script>
+  <script src="player-bridge.js?v=130" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
@@ -579,7 +593,7 @@
         if (b) b.classList.add('hide');
       }, 400);
       // App offline: cache da estrutura (o áudio local fica em IndexedDB)
-      if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+      if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && !window.TOC_NATIVE) {
         navigator.serviceWorker.register('sw.js').then(function (reg) {
           if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
         }).catch(function(){});

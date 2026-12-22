@@ -4,20 +4,29 @@ on:
   workflow_dispatch:
     inputs:
       version_code:
-        description: "versionCode (inteiro, sobe a cada upload na Play Store)"
-        required: true
-        default: "1"
+        description: "versionCode (vazio = automático: 1000 + nº do run)"
+        required: false
+        default: ""
       version_name:
-        description: "versionName (ex.: 1.0.0)"
-        required: true
-        default: "1.0.0"
+        description: "versionName (vazio = automático: 1.2.<nº do run>)"
+        required: false
+        default: ""
   push:
+    branches: [main]
     tags:
       - "android-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -35,10 +44,19 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
+      - name: Compute version
+        id: version
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> "$GITHUB_ENV"
+          CODE="${{ inputs.version_code }}"
+          NAME="${{ inputs.version_name }}"
+          if [ -z "$CODE" ]; then CODE=$((1000 + GITHUB_RUN_NUMBER)); fi
+          if [ -z "$NAME" ]; then NAME="1.2.${GITHUB_RUN_NUMBER}"; fi
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "TOC ${NAME} (versionCode ${CODE})"
+
+      - name: Build local web bundle (www/)
+        run: node scripts/build-www.js
 
       - name: Decode keystore
         env:
@@ -79,8 +97,8 @@ jobs:
           TOC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.TOC_ANDROID_KEYSTORE_PASSWORD }}
           TOC_ANDROID_KEY_ALIAS: ${{ secrets.TOC_ANDROID_KEY_ALIAS }}
           TOC_ANDROID_KEY_PASSWORD: ${{ secrets.TOC_ANDROID_KEY_PASSWORD }}
-          VERSION_CODE: ${{ inputs.version_code || '1' }}
-          VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cd android
           chmod +x gradlew
@@ -101,3 +119,40 @@ jobs:
           name: toc-android-apk
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          TAG="android-v${VERSION_NAME}"
+          mkdir -p release
+          cp android/app/build/outputs/apk/release/app-release.apk release/Toc.apk
+          cat > release/version.json <<EOF
+          {
+            "versionCode": ${VERSION_CODE},
+            "versionName": "${VERSION_NAME}",
+            "apkUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Toc.apk",
+            "publishedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          }
+          EOF
+          NOTES="Nova versao Android do TOC ${VERSION_NAME} (versionCode ${VERSION_CODE}). Build automatico do CI a partir de ${GITHUB_SHA::7}. O site vai dentro do APK; a API e o YouTube usam o Render. Instala por cima da versao instalada."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/Toc.apk release/version.json --clobber
+            gh release edit "$TAG" --title "TOC ${VERSION_NAME} (Android)" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" release/Toc.apk release/version.json \
+              --target "$GITHUB_SHA" \
+              --title "TOC ${VERSION_NAME} (Android)" \
+              --notes "$NOTES" \
+              --latest
+          fi
+          {
+            echo "### Android release publicado"
+            echo "- Release: [${TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG})"
+            echo "- versionCode: ${VERSION_CODE}"
+            echo "- versionName: ${VERSION_NAME}"
+          } >> "$GITHUB_STEP_SUMMARY"
