@@ -674,32 +674,49 @@
   }
   function ensureYtBox() {
     if (ytBox && document.body.contains(ytBox)) return ytBox;
+    if (!mbar) { try { ensureBar(); } catch (eB) {} }
     ytBox = document.createElement('div');
     ytBox.id = 'toc-ytbox';
-    ytBox.style.cssText = 'position:fixed;right:14px;bottom:calc(102px + env(safe-area-inset-bottom,0px));z-index:78;width:min(360px,calc(100vw - 28px));background:#000;border:1px solid #2a2a2a;border-radius:14px;overflow:hidden;box-shadow:0 10px 34px rgba(0,0,0,.6);display:block;';
-    ytBox.innerHTML =
-      '<div style="display:flex;align-items:center;gap:8px;background:#111;padding:6px 9px;">' +
-        '<span style="font-size:10px;font-weight:900;color:#ff5a1f;">YouTube</span>' +
-        '<span id="toc-yt-t" style="flex:1;min-width:0;font-size:11px;color:#aaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>' +
-      '</div>' +
-      '<div id="toc-yt-mount" style="width:100%;aspect-ratio:16/9;background:#000;"></div>';
-    document.body.appendChild(ytBox);
+    /* mini vídeo oficial dentro da barra, no lugar da capa (80x45) */
+    ytBox.style.cssText = 'width:80px;height:45px;background:#000;border-radius:6px;overflow:hidden;display:block;flex-shrink:0;';
+    ytBox.innerHTML = '<div id="toc-yt-mount" style="width:100%;height:100%;background:#000;"></div>';
+    try { ytBox.addEventListener('click', function (ev) { ev.stopPropagation(); }); } catch (eC) {}
+    var slot = document.getElementById('mb-yt-slot');
+    if (!slot) {
+      var cover = document.getElementById('mb-cover');
+      if (cover && cover.parentNode) {
+        slot = document.createElement('div');
+        slot.id = 'mb-yt-slot';
+        slot.style.cssText = 'width:80px;height:45px;border-radius:6px;overflow:hidden;background:#000;flex-shrink:0;display:none;';
+        cover.parentNode.insertBefore(slot, cover);
+      }
+    }
+    (slot || document.body).appendChild(ytBox);
     return ytBox;
   }
   /* IFrame oficial tem de ficar visível (sem display:none nem off-screen) */
   function ytBoxShow() {
     var box = ensureYtBox();
     try {
+      var slot = document.getElementById('mb-yt-slot');
+      if (slot) slot.style.display = 'block';
+      var cov = document.getElementById('mb-cover');
+      if (cov) cov.style.display = 'none';
       box.style.display = 'block';
       box.style.visibility = 'visible';
       box.style.opacity = '1';
       box.style.pointerEvents = 'auto';
-      box.style.zIndex = '78';
     } catch (e) {}
     return box;
   }
   function ytBoxHide(box) {
-    try { if (box) box.style.display = 'none'; } catch (e) {}
+    try {
+      var slot = document.getElementById('mb-yt-slot');
+      if (slot) slot.style.display = 'none';
+      if (box) box.style.display = 'none';
+      var cov = document.getElementById('mb-cover');
+      if (cov) cov.style.display = 'block';
+    } catch (e) {}
   }
   function ytSetState(cur, dur, paused) {
     try {
@@ -814,7 +831,6 @@
     try { lastStopT = Date.now(); } catch (eLT) {}
     try { SND.pause(); } catch (e) {}
     var box = ytBoxShow();
-    try { box.querySelector('#toc-yt-t').textContent = now.title + (now.artist ? ' — ' + now.artist : ''); } catch (e) {}
     try { paintBar(); } catch (ePB) {}
     loadYtApi().then(function (YT) {
       if (myGen !== playGen) return; /* já mudou de faixa */
@@ -2465,6 +2481,7 @@
     mbar.innerHTML =
       '<div style="display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;">' +
         '<div id="mb-open" style="grid-column:1;justify-self:start;min-width:0;width:100%;display:flex;align-items:center;gap:12px;overflow:hidden;cursor:pointer;">' +
+          '<div id="mb-yt-slot" style="width:80px;height:45px;border-radius:6px;overflow:hidden;background:#000;flex-shrink:0;display:none;"></div>' +
           '<img id="mb-cover" style="width:44px;height:44px;border-radius:6px;object-fit:cover;background:#1a1a1a;flex-shrink:0;">' +
           '<div style="min-width:0;"><div id="mb-title" style="font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">TOC</div>' +
           '<div id="mb-sub" style="font-size:12px;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Pronto a tocar</div></div>' +
@@ -2574,7 +2591,7 @@
       if (s && s.textContent !== sub) s.textContent = sub;
       var cv = now.cover || 'toc_slogan_5.png';
       if (c && cv && c.getAttribute('src') !== cv) c.setAttribute('src', cv);
-      if (c) { c.style.display = 'block'; c.style.cursor = 'pointer'; }
+      if (c) { c.style.display = ytOn ? 'none' : 'block'; c.style.cursor = 'pointer'; }
       var pb = mbar.querySelector('#mb-play');
       var resolving = !!demoResolving[lastDemoId];
       var want = resolving && nowPaused() ? '…' : (nowPaused() ? '&#9654;' : '&#10073;&#10073;');
