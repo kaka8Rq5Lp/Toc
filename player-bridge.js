@@ -55,11 +55,17 @@
   var mode = 'demo'; // 'demo' | 'sheet'
   var lastDemoId = 0;
   var shuffleOn = false;
-  var repeatMode = 'one'; // one | all | off
+  var repeatMode = 'off'; // one | all | off
+  var seqFixFirst = false;
+  try {
+    if (!localStorage.getItem('toca.seqfix.v1')) { seqFixFirst = true; localStorage.setItem('toca.seqfix.v1', '1'); }
+  } catch (eSF) {}
   var ACCENT = '#ff5a1f';
   var sheetQueue = [];
   var sheetQi = -1;
   var sheetName = '';
+  var upNext = [];
+  var activeQueued = null;
   var webResults = [];
   var catalogAll = [];
   var lastQuery = '';
@@ -98,6 +104,7 @@
     if (!t) return '';
     if (t.kind === 'demo') return 'D:' + t.id;
     if (t.kind === 'local') return 'L:' + t.lid;
+    if (t.kind === 'catalog') return 'C:' + (t.src || t.url || t.title || '');
     if (t.kind === 'web' && t.ref) return 'W:' + (t.ref.url || '') + '|' + (t.ref.title || '');
     return '';
   }
@@ -120,6 +127,7 @@
     else { sheetQueue = [t]; sheetQi = 0; }
   }
   function wantKey() {
+    if (activeQueued) return trackKey(activeQueued);
     if (sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) return trackKey(sheetQueue[sheetQi]);
     if (lastDemoId) return 'D:' + lastDemoId;
     return '';
@@ -242,7 +250,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.tocBridgeV = 122; /* layout periódico + seek cola na hora */
+  window.tocBridgeV = 123; /* layout periódico + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
     now = { title: title || '?', artist: artist || '', cover: cover || 'toc_slogan_5.png' };
@@ -765,9 +773,20 @@
       return true;
     } catch (e) { return false; }
   }
+  function endedAdvance() {
+    try {
+      if (upNext.length) return playQueuedNext();
+      if (activeQueued) {
+        activeQueued = null;
+        if (sheetQueue.length) { sheetStep(1); return true; }
+      }
+    } catch (e) {}
+    return false;
+  }
   function ytOnEnded() {
     try {
       ytPaused = true;
+      if (endedAdvance()) return;
       if (repeatMode === 'one') {
         ytPlayer.seekTo(0, true); ytPlayer.playVideo(); ytPaused = false;
         try { snapLyricTop(); } catch (e2) {}
@@ -1020,12 +1039,17 @@
   /* ---------- motor: TODOS os triggers entram aqui ---------- */
   function playItem(t, queue, qi, qname) {
     if (!t) return;
+    activeQueued = null;
+    setQueue(queue, qi, qname, t);
+    startTrack(t, qname);
+  }
+  function startTrack(t, qname) {
+    if (!t) return;
     if (t.kind === 'catalog' && (t.src || t.url)) {
       mode = 'sheet';
       playReq = true;
       try { ytStop(); } catch (e) {}
       stopAudioNow();
-      setQueue(queue, qi, qname, t);
       now = { title: t.title, artist: t.artist || '', cover: t.cover || t.thumbnail || 'toc_slogan_5.png' };
       lastDemoId = 0;
       assignSrc(t.src || t.url, trackKey(t));
@@ -1040,7 +1064,6 @@
     playReq = true;
     stopAudioNow();
     if (t.kind === 'local' || t.kind === 'web' || t.kind === 'catalog') pushRecent(t);
-    setQueue(queue, qi, qname, t);
     if (t.kind === 'web') {
       try { webAdd(t); } catch (e) {}
       try { renderLibPanel(); syncGlobals(); } catch (e) {}
@@ -1061,6 +1084,14 @@
     SND.play().catch(function () {});
     renderSheet();
     openNowPlayingView();
+  }
+  function playQueuedNext() {
+    if (!upNext.length) return false;
+    var qt = upNext.shift();
+    activeQueued = qt;
+    toast('Da fila: ' + trackName(qt));
+    startTrack(qt, 'Fila');
+    return true;
   }
   function playWebTrack(ref, queue, qi, qname) {
     if (!ref) return;
@@ -1148,6 +1179,8 @@
         try { SND.currentTime = 0; } catch (e) {}
         return;
       }
+      if (dir > 0 && upNext.length) { playQueuedNext(); return; }
+      if (activeQueued) activeQueued = null;
       if (sheetQueue.length) {
         var n = sheetQi + dir;
         if (n >= sheetQueue.length) {
@@ -1177,10 +1210,15 @@
         paintBar();
         return true;
       }
+      if (activeQueued) {
+        startTrack(activeQueued, 'Fila');
+        return true;
+      }
       if (sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) {
         playItem(sheetQueue[sheetQi], sheetQueue, sheetQi, sheetName);
         return true;
       }
+      if (upNext.length) return playQueuedNext();
     } catch (e) {}
     return false;
   }
@@ -1226,7 +1264,7 @@
           failPause('Áudio indisponível — tenta outro resultado');
           return;
         }
-        var cur = (sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) ? sheetQueue[sheetQi] : null;
+        var cur = activeQueued || ((sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) ? sheetQueue[sheetQi] : null);
         if (cur && cur.kind === 'web' && cur.ref) {
           toast('Stream expirou — a resolver de novo…');
           var rk = currentKey;
@@ -1256,6 +1294,7 @@
   });
   SND.addEventListener('ended', function () {
     try {
+      if (endedAdvance()) return;
       if (repeatMode === 'one') {
         try { SND.currentTime = 0; SND.play().catch(function () {}); } catch (e) {}
         try { snapLyricTop(); } catch (e2) {}
@@ -2791,21 +2830,80 @@
       } catch (e) {}
     } catch (e) {}
   }
+  var _clickView = '', _clickViewAt = 0;
+  document.addEventListener('click', function () {
+    if (autoClick) return;
+    try { _clickView = detectViewId(); _clickViewAt = Date.now(); } catch (e) {}
+  }, true);
+  function clickContextView() {
+    try {
+      if (_clickView && Date.now() - _clickViewAt < 900) return _clickView;
+    } catch (e) {}
+    try { return detectViewId(); } catch (e) { return ''; }
+  }
+  function rowToTrack(r) {
+    if (!r) return null;
+    if (r.lid) return { kind: 'local', lid: r.lid };
+    if (r.wid != null) {
+      var w = weblib[r.wid];
+      if (w && w.track) return w.track;
+    }
+    return null;
+  }
+  function queueFromRows(rows, matchKind, matchVal, name) {
+    var q = [], qi = -1;
+    for (var i = 0; i < (rows || []).length; i++) {
+      var tr = rowToTrack(rows[i]);
+      if (!tr) continue;
+      if (qi < 0) {
+        if (matchKind === 'local' && tr.kind === 'local' && tr.lid === matchVal) qi = q.length;
+        else if (matchKind === 'web' && rows[i].wid === matchVal) qi = q.length;
+      }
+      q.push(tr);
+    }
+    return { q: q, qi: qi, name: name };
+  }
+  function queueFromLibRows(matchKind, matchVal) { return queueFromRows(window.tocLibRows, matchKind, matchVal, 'Biblioteca'); }
+  function queueFromFavRows(matchKind, matchVal) { return queueFromRows(window.tocFavRows, matchKind, matchVal, 'Favoritos'); }
+  function queueFromOffRows(matchKind, matchVal) { return queueFromRows(window.tocOffRows, matchKind, matchVal, 'Offline'); }
+  function queueFromRecent(matchKind, matchVal) {
+    var rows = [];
+    try { rows = resolveRecent(); } catch (e) {}
+    return queueFromRows(rows, matchKind, matchVal, 'Tocados recentemente');
+  }
+  function pickContextQueue(kind, val) {
+    var view = clickContextView();
+    var tries;
+    if (view === 'favoritos') tries = [queueFromFavRows, queueFromLibRows, queueFromRecent];
+    else if (view === 'offline') tries = [queueFromOffRows, queueFromLibRows, queueFromRecent, queueFromFavRows];
+    else if (view === 'inicio') tries = [queueFromRecent, queueFromLibRows, queueFromFavRows];
+    else tries = [queueFromLibRows, queueFromFavRows, queueFromRecent];
+    for (var i = 0; i < tries.length; i++) {
+      var b = null;
+      try { b = tries[i](kind, val); } catch (e) {}
+      if (b && b.q.length && b.qi >= 0) return b;
+    }
+    return null;
+  }
   window.tocPlayLocal = function (lid) {
-    var qi = -1;
-    var q = lib.map(function (f, i) { if (f.lid === lid) qi = i; return { kind: 'local', lid: f.lid }; });
-    if (qi === -1) { toast('Ficheiro indisponível'); return; }
-    playItem({ kind: 'local', lid: lid }, q, qi, 'Biblioteca');
+    var b = pickContextQueue('local', lid);
+    if (!b) {
+      var qi = -1;
+      var q = lib.map(function (f, i) { if (f.lid === lid) qi = i; return { kind: 'local', lid: f.lid }; });
+      if (qi === -1) { toast('Ficheiro indisponível'); return; }
+      b = { q: q, qi: qi, name: 'Biblioteca' };
+    }
+    playItem({ kind: 'local', lid: lid }, b.q, b.qi, b.name);
     openNowPlayingView();
   };
   window.tocPlayAllLocal = function (shuffle) {
-    var q = lib.map(function (f) { return { kind: 'local', lid: f.lid }; });
-    for (var i = 0; i < weblib.length; i++) {
-      var wt = weblib[i] && weblib[i].track;
-      if (!wt || wt.kind !== 'web' || !wt.ref || !wt.ref.url) continue;
-      if (libHasTitle(wt.ref.title)) continue;
-      q.push(wt);
+    var q = [];
+    var rows = window.tocLibRows || [];
+    for (var i = 0; i < rows.length; i++) {
+      var tr = rowToTrack(rows[i]);
+      if (tr) q.push(tr);
     }
+    if (!q.length) q = lib.map(function (f) { return { kind: 'local', lid: f.lid }; });
     if (!q.length) { toast('Biblioteca vazia — procura uma música e toca para a guardar'); return; }
     var qi = (shuffle || shuffleOn) ? Math.floor(Math.random() * q.length) : 0;
     playItem(q[qi], q, qi, 'Biblioteca TOC');
@@ -2814,7 +2912,18 @@
   window.tocPlayFav = function (wix) {
     var w = weblib[wix];
     if (!w || !w.track) { toast('Resultado expirado'); return; }
-    playItem(w.track, weblib.map(function (x) { return x.track; }), wix, 'Favoritos');
+    var b = pickContextQueue('web', wix);
+    if (!b) {
+      var q = [], qi = -1;
+      for (var i = 0; i < weblib.length; i++) {
+        var wt = weblib[i] && weblib[i].track;
+        if (!wt) continue;
+        if (i === wix) qi = q.length;
+        q.push(wt);
+      }
+      b = { q: q, qi: qi < 0 ? 0 : qi, name: 'Biblioteca' };
+    }
+    playItem(w.track, b.q, b.qi, b.name);
     openNowPlayingView();
   };
   window.tocPlayPlIx = function (pid, ix) {
@@ -3058,16 +3167,16 @@
   }, true);
 
   /* ---------- fila (Spotify "Adicionar à fila") ---------- */
-  function enqueueTrack(t) {
-    if (!t) return;
-    var k = t.kind === 'local' ? 'L:' + t.lid : t.kind === 'demo' ? 'D:' + t.id : 'W:' + (t.ref && t.ref.url || t.ref && t.ref.title || '');
-    for (var i = 0; i < sheetQueue.length; i++) {
-      var q = sheetQueue[i];
-      var qk = q.kind === 'local' ? 'L:' + q.lid : q.kind === 'demo' ? 'D:' + q.id : 'W:' + (q.ref && q.ref.url || q.ref && q.ref.title || '');
-      if (qk === k) { toast('Já está na fila'); return; }
+  function enqueueTrack(t, silent) {
+    if (!t) return false;
+    var cur = activeQueued || ((sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) ? sheetQueue[sheetQi] : null);
+    if (cur && trackEq(cur, t)) { if (!silent) toast('Já está a tocar'); return false; }
+    for (var i = 0; i < upNext.length; i++) {
+      if (trackEq(upNext[i], t)) { if (!silent) toast('Já está na fila'); return false; }
     }
-    sheetQueue.push(t);
-    toast('Na fila: ' + trackName(t));
+    upNext.push(t);
+    if (!silent) toast('Na fila (a seguir): ' + trackName(t));
+    return true;
   }
   function webRemove(t) {
     var k = webKey(t);
@@ -3116,7 +3225,10 @@
     var p = plsGet(pid);
     var tracks = p ? p.tracks.slice() : [];
     if (!tracks.length) { toast('Playlist vazia'); return; }
-    tracks.forEach(function (t) { enqueueTrack(t); });
+    var n = 0;
+    tracks.forEach(function (t) { if (enqueueTrack(t, true)) n++; });
+    if (n) toast(n === 1 ? 'Na fila (a seguir): 1 música' : 'Na fila (a seguir): ' + n + ' músicas');
+    else toast('Já está na fila');
   }
 
   /* ---------- menu de contexto estilo Spotify ---------- */
@@ -3569,6 +3681,7 @@
     if (!p) return [];
     return [
       { label: '▶  Tocar', run: function () { playPlByPid(p.pid); } },
+      { label: '⇉  Adicionar à fila', run: function () { enqueuePlByPid(p.pid); } },
       { label: '⋯  Abrir playlist', run: function () { openPlByPid(p.pid); } },
       { label: '✎  Renomear', run: function () { renPlFlow(p.pid); } },
       { sep: true },
@@ -4118,9 +4231,10 @@
       if (!q.length && !_restored) return; /* restore ainda não correu: não apaga toc.uiState */
       var st = {
         v: 1, view: detectViewId(), q: q, qi: sheetQi, qn: sheetName || '',
+        nq: (upNext || []).slice(0, 60),
         cur: nowCur() || 0, paused: nowPaused(),
         vol: (SND && typeof SND.volume === 'number') ? SND.volume : 0.8,
-        shuf: !!shuffleOn, rep: repeatMode || 'one', scr: collectScrolls(), at: Date.now()
+        shuf: !!shuffleOn, rep: repeatMode || 'off', scr: collectScrolls(), at: Date.now()
       };
       try { localStorage.setItem('toc.uiState', JSON.stringify(st)); }
       catch (e2) {
@@ -4185,8 +4299,22 @@
         return;
       }
       try { shuffleOn = !!st.shuf; } catch (e) {}
-      try { if (st.rep) repeatMode = st.rep; } catch (e) {}
+      try { if (st.rep && !(seqFixFirst && st.rep === 'one')) repeatMode = st.rep; } catch (e) {}
       try { if (typeof st.vol === 'number') SND.volume = Math.min(1, Math.max(0, st.vol)); } catch (e) {}
+      try {
+        var nqIn = Array.isArray(st.nq) ? st.nq : [];
+        var nq = [];
+        for (var ni = 0; ni < nqIn.length; ni++) {
+          var nt = nqIn[ni];
+          if (!nt) continue;
+          if (nt.kind === 'local') {
+            for (var nj = 0; nj < lib.length; nj++) if (lib[nj].lid === nt.lid) { nq.push({ kind: 'local', lid: nt.lid }); break; }
+          } else if (nt.kind === 'web' && nt.ref && nt.ref.title) {
+            nq.push({ kind: 'web', ref: { title: nt.ref.title, uploader: nt.ref.uploader || '', thumbnail: nt.ref.thumbnail || '', url: nt.ref.url || '', original_url: nt.ref.original_url || '', source: nt.ref.source || 'youtube', duration: nt.ref.duration || 0 } });
+          }
+        }
+        upNext = nq;
+      } catch (eN) {}
       /* valida: locais só entram se a lib (IndexedDB) já carregou; senão retry */
       var q = [], pendingLocal = false;
       for (var i = 0; i < st.q.length; i++) {
@@ -4406,6 +4534,13 @@
         }).catch(function () { resolve(null); });
       });
     }
+  };
+  window.__tocQueueInfo = function () {
+    return {
+      q: sheetQueue.map(trackKey), qi: sheetQi, qn: sheetName,
+      up: upNext.map(trackKey), active: activeQueued ? trackKey(activeQueued) : '',
+      rep: repeatMode, view: detectViewId()
+    };
   };
   try {
     if ('mediaSession' in navigator) {
