@@ -995,9 +995,13 @@
 
   /* ---------- abre a vista grande "AGORA A TOCAR" (React) ---------- */
   function openNowPlayingView() {
+    /* ao tocar/clicar numa faixa: fecha o painel de resultados/lista e vai para a play view
+       (só UI — a lógica de reprodução não é afectada) */
+    try { if (sheet) sheet.style.display = 'none'; } catch (eS) {}
     try {
       var root = rootEl();
       if (!root) return;
+      if (typeof window.tocShowNP === 'function') { window.tocShowNP(); return; }
       if (root.textContent.indexOf('AGORA A TOCAR') !== -1) return;
       var foot = root.querySelector('div[class*="h-[84px]"]');
       if (!foot) return;
