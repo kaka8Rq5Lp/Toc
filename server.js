@@ -967,7 +967,7 @@ const server = http.createServer(async (req, res) => {
     const serveStaticFile = (st) => {
       const ext = path.extname(file).toLowerCase();
       const base = path.basename(file);
-      const cache = base === 'index.html' || ext === '.html'
+      const cache = base === 'index.html' || ext === '.html' || base === 'sw.js' || ext === '.webmanifest'
         ? 'no-cache'
         : IMMUTABLE.has(base)
           ? 'public, max-age=31536000, immutable'
