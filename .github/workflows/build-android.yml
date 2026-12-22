@@ -48,7 +48,25 @@ jobs:
             echo "::error::Secret TOC_ANDROID_KEYSTORE_BASE64 em falta no repositório."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/toc-release.keystore"
+          RAW="$KEYSTORE_BASE64"
+          RAW="${RAW//$'\r'/}"
+          RAW="${RAW//$'\n'/}"
+          RAW="${RAW// /}"
+          RAW="${RAW//$'\t'/}"
+          RAW="${RAW//\"/}"
+          RAW="${RAW//\'/}"
+          RAW="${RAW//-/+}"
+          RAW="${RAW//_//}"
+          case $(( ${#RAW} % 4 )) in
+            2) RAW="${RAW}==" ;;
+            3) RAW="${RAW}=" ;;
+          esac
+          if printf '%s' "$RAW" | base64 -d > "$RUNNER_TEMP/toc-release.keystore" 2>/dev/null && [ -s "$RUNNER_TEMP/toc-release.keystore" ]; then
+            echo "Keystore descodificado: $(stat -c%s "$RUNNER_TEMP/toc-release.keystore") bytes"
+          else
+            echo "::error::TOC_ANDROID_KEYSTORE_BASE64 não é base64 válido (len=${#KEYSTORE_BASE64})."
+            exit 1
+          fi
 
       - name: Sync Capacitor
         run: npx cap sync android
