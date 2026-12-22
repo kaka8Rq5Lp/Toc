@@ -1,6 +1,6 @@
-/* TOC service worker v114 */
-const CACHE = 'toc-v95';
-const ASSETS = ['./', './index.html', './styles.css?v=3', './bundle.js?v=24', './links.js?v=6', './player-bridge.js?v=121', './manifest.webmanifest', './toc_slogan_5.png'];
+/* TOC service worker v115 */
+const CACHE = 'toc-v96';
+const ASSETS = ['./', './index.html', './styles.css?v=3', './bundle.js?v=25', './links.js?v=6', './player-bridge.js?v=122', './manifest.webmanifest', './toc_slogan_5.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()).catch(() => {}));
 });

@@ -215,7 +215,7 @@
       var ck = webCanon(e.track);
       if (!ck || seen[ck]) return;
       seen[ck] = 1;
-      out.push({ id: 'W:' + wid + ':' + ck, wid: wid, title: e.track.ref.title || 'Web', artist: e.track.ref.uploader || '', cover: e.track.ref.thumbnail || 'toc_slogan_5.png', duration: 0 });
+      out.push({ id: 'W:' + wid + ':' + ck, wid: wid, title: e.track.ref.title || 'Web', artist: e.track.ref.uploader || '', cover: e.track.ref.thumbnail || 'toc_slogan_5.png', duration: Number(e.track.ref.duration) || 0 });
     }
     /* 1º: ordem de reprodução */
     for (i = 0; i < recent.length; i++) {
@@ -242,7 +242,7 @@
   ['click', 'keydown', 'touchstart'].forEach(function (ev) {
     document.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
   });
-  window.tocBridgeV = 121; /* layout periódico + seek cola na hora */
+  window.tocBridgeV = 122; /* layout periódico + seek cola na hora */
 
   function setNow(title, artist, cover, local, knownDur) {
     now = { title: title || '?', artist: artist || '', cover: cover || 'toc_slogan_5.png' };
@@ -2756,7 +2756,7 @@
           if (seenL) continue;
           window.tocLibRows.push({
             lid: null, wid: wi, id: 'W:' + wi, title: wt.ref.title || 'Web',
-            artist: wt.ref.uploader || '', duration: 0, cover: wt.ref.thumbnail || 'toc_slogan_5.png',
+            artist: wt.ref.uploader || '', duration: Number(wt.ref.duration) || 0, cover: wt.ref.thumbnail || 'toc_slogan_5.png',
             offline: false, local: false
           });
         }
@@ -2778,7 +2778,7 @@
           var ln = trackName(t);
           window.tocFavRows.push({ lid: t.lid, wid: null, id: 'L:' + t.lid, title: ln, artist: 'Biblioteca', duration: 0, cover: coverFor(t.lid, ln) });
         } else {
-          window.tocFavRows.push({ wid: i, id: 'W:' + i, title: (t.ref && t.ref.title) || 'Web', artist: (t.ref && t.ref.uploader) || '', duration: 0, cover: (t.ref && t.ref.thumbnail) || 'toc_slogan_5.png' });
+          window.tocFavRows.push({ wid: i, id: 'W:' + i, title: (t.ref && t.ref.title) || 'Web', artist: (t.ref && t.ref.uploader) || '', duration: Number(t.ref && t.ref.duration) || 0, cover: (t.ref && t.ref.thumbnail) || 'toc_slogan_5.png' });
         }
       }
       try {
@@ -3525,7 +3525,7 @@
           if (isLib) {
             var sub = h1.nextElementSibling;
             if (sub && /músicas/.test(sub.textContent || '')) {
-              sub.textContent = n + ' músicas • Biblioteca';
+              sub.textContent = (n === 1 ? '1 música' : n + ' músicas') + ' • Biblioteca';
             }
           }
           continue;
@@ -3838,7 +3838,7 @@
         seen[nt] = 1;
         out.push({
           kind: 'web', wid: i, lid: '', title: t.ref.title || 'Web',
-          artist: t.ref.uploader || '', dur: 0, fav: weblib[i].fav === true, cover: t.ref.thumbnail || 'toc_slogan_5.png'
+          artist: t.ref.uploader || '', dur: Number(t.ref.duration) || 0, fav: weblib[i].fav === true, cover: t.ref.thumbnail || 'toc_slogan_5.png'
         });
       }
     } catch (e) {}
