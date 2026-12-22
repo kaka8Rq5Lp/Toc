@@ -707,8 +707,8 @@
       ytReadyTimer = null;
       try {
         if (ytOn && playReq && !ytReady) {
-          var vid = ytVid, key = currentKey, pos = ytCur || 0;
-          ytPlay(vid, key, pos, true);
+          var vid = ytVid, key = currentKey;
+          ytPlay(vid, key, 0, true);
         }
       } catch (e) {}
     }, 5000);
@@ -736,10 +736,13 @@
         paintBar();
         return true;
       }
-      playReq = true; ytPaused = false;
-      ytSetState(ytCur, ytDur, false);
+      /* play: recomeça a faixa do início, exatamente como uma nova reprodução
+         (mesmo caminho do "seguinte"/"anterior") — sem seekTo, que era o que
+         prendia o iframe restaurado em pausa. */
+      playReq = true; ytPaused = false; ytCur = 0;
+      ytSetState(0, ytDur, false);
       paintBar();
-      ytPlay(ytVid, currentKey, ytCur || 0, true);
+      ytPlay(ytVid, currentKey, 0, true);
       return true;
     } catch (e) { return false; }
   }
@@ -4436,8 +4439,9 @@
           try { SND.pause(); } catch (e) {}
           seekWhenReady(st.cur);
         } else if (ytid) {
-          /* retoma o vídeo no IFrame oficial em pausa, na posição guardada */
-          ytPlay(ytid, wkey, st.cur || 0, false);
+          /* retoma o vídeo no IFrame oficial em pausa, no início (sem seek):
+             ao carregar em play recomeça como uma nova reprodução. */
+          ytPlay(ytid, wkey, 0, false);
         } else if (!refUrl || ref.source === 'youtube') {
           /* sem id YouTube: tenta achar a mesma faixa na biblioteca local */
           catalogLookup(ref.title, ref.uploader, function (hit) {
