@@ -1,0 +1,74 @@
+﻿apply plugin: 'com.android.application'
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+def tocKeystore = System.getenv("TOC_ANDROID_KEYSTORE")
+def tocKeystorePassword = System.getenv("TOC_ANDROID_KEYSTORE_PASSWORD")
+def tocKeyAlias = System.getenv("TOC_ANDROID_KEY_ALIAS")
+def tocKeyPassword = System.getenv("TOC_ANDROID_KEY_PASSWORD")
+def tocVersionCode = project.hasProperty('tocVersionCode') ? project.property('tocVersionCode').toInteger() : 1
+def tocVersionName = project.hasProperty('tocVersionName') ? project.property('tocVersionName').toString() : '1.0.0'
+
+android {
+    namespace = "ao.toc.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "ao.toc.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        versionCode tocVersionCode
+        versionName tocVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (tocKeystore) {
+            toc {
+                storeFile file(tocKeystore)
+                storeType "PKCS12"
+                storePassword tocKeystorePassword
+                keyAlias tocKeyAlias
+                keyPassword tocKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (tocKeystore) signingConfig signingConfigs.toc
+        }
+        release {
+            if (tocKeystore) signingConfig signingConfigs.toc
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

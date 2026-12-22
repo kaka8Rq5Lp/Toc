@@ -9,12 +9,27 @@
     "import:supabase": "node scripts/import-supabase.js",
     "db:scan": "node scripts/scan-library.js",
     "db:import": "node scripts/import-catalog.js",
-    "db:tunnel": "node scripts/tunnel.js"
+    "db:tunnel": "node scripts/tunnel.js",
+    "cap:sync": "cap sync",
+    "cap:sync:android": "cap sync android",
+    "cap:sync:ios": "cap sync ios",
+    "cap:open:android": "cap open android",
+    "cap:open:ios": "cap open ios"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/splash-screen": "^9.0.3",
+    "@capacitor/status-bar": "^9.0.3",
     "music-metadata": "^12.3.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0"
   }
 }

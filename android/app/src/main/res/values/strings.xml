@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TOC</string>
+    <string name="title_activity_main">TOC</string>
+    <string name="package_name">ao.toc.app</string>
+    <string name="custom_url_scheme">ao.toc.app</string>
+</resources>

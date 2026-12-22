@@ -1,0 +1,36 @@
+{
+  "appId": "ao.toc.app",
+  "appName": "TOC",
+  "webDir": "www",
+  "backgroundColor": "#0b0b0b",
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "launchAutoHide": true,
+      "backgroundColor": "#0b0b0b",
+      "showSpinner": false,
+      "androidScaleType": "FIT_CENTER"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0b0b0b"
+    },
+    "SystemBars": {
+      "style": "DARK",
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover"
+    }
+  },
+  "server": {
+    "url": "https://toc-l8np.onrender.com",
+    "androidScheme": "https"
+  },
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0b0b0b"
+  }
+}

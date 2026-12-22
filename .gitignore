@@ -20,3 +20,11 @@ texto.txt
 arrancar-toca.bat
 .opencode/
 handle.exe
+
+# Segredos / keystore (nunca commitar)
+*.keystore
+*.jks
+TOC keystore.txt
+api key( config).txt
+toc ficha tecnica.txt
+supabase/.temp/
