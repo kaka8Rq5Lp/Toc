@@ -1897,9 +1897,7 @@
   }
   function loadCatalogFromServer(tries, announce) {
     if (catalogFetchP) return catalogFetchP;
-    catalogFetchP = fetchJsonRetry('/api/catalog', tries || 4, 20000, function () {
-      if (announce) toast('A acordar o serviço…');
-    }).then(function (d) {
+    catalogFetchP = fetchJsonRetry('/api/catalog', tries || 4, 20000).then(function (d) {
       var list = ((d && d.results) || []).filter(function (c) { return c && c.src; });
       if (!list.length) return;
       applyCatalog(list, true);
@@ -1933,9 +1931,7 @@
       var localHit = pick(searchCatalogLocal(q, 20));
       if (localHit) { cb(localHit); return; }
     }
-    fetchJsonRetry('/api/search?q=' + encodeURIComponent(q), 2, 15000, function () {
-      toast('A acordar o serviço…');
-    }).then(function (d) {
+    fetchJsonRetry('/api/search?q=' + encodeURIComponent(q), 2, 15000).then(function (d) {
       cb(pick((d && d.results) || []));
     }).catch(function () { cb(null); });
   }
@@ -1967,9 +1963,7 @@
     var local = catalogAll.length ? (searchCatalogLocal(q, 20) || []) : [];
     if (local.length) show(local, local.length + ' resultados locais • a procurar YouTube…');
     else toast('A buscar "' + q + '"…');
-    fetchJsonRetry('/api/search?q=' + encodeURIComponent(q), catalogAll.length ? 2 : 4, 20000, function () {
-      if (!local.length) toast('A acordar o serviço…');
-    }).then(function (d) {
+    fetchJsonRetry('/api/search?q=' + encodeURIComponent(q), catalogAll.length ? 2 : 4, 20000).then(function (d) {
       if (lastQuery !== q) return;
       var results = (d && d.results) || [];
       if (results.length && !catalogAll.length) loadCatalogFromServer(2, false);
@@ -1979,7 +1973,7 @@
     }).catch(function () {
       if (lastQuery !== q) return;
       if (local.length) { show(local, local.length + ' resultados locais • YouTube indisponível agora'); return; }
-      toast('Serviço a acordar — tenta outra vez daqui a pouco');
+      toast('Sem ligação — tenta outra vez daqui a pouco');
     });
   }
   function hookSearch() {

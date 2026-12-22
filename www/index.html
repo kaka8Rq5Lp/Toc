@@ -8,16 +8,30 @@
     html, body { margin: 0; height: 100%; background: #0b0b0b; color: #fff; font: 600 15px Inter, system-ui, sans-serif; }
     .wrap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 32px; box-sizing: border-box; }
     h1 { font-size: 42px; letter-spacing: 0.35em; margin: 0; color: #ff5a1f; }
-    p { color: #888; margin: 0; }
+    p { color: #888; margin: 0; max-width: 300px; line-height: 1.4; }
     button { background: #ff5a1f; color: #fff; border: none; border-radius: 999px; padding: 12px 28px; font: 700 13px Inter, system-ui, sans-serif; letter-spacing: 0.12em; cursor: pointer; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5a1f; animation: pulse 1s infinite alternate; }
+    @keyframes pulse { from { opacity: .3; } to { opacity: 1; } }
   </style>
 </head>
 <body>
   <div class="wrap">
     <h1>TOC</h1>
-    <p>Sem ligação à internet.</p>
-    <p>A app precisa de net para tocar música — verifica a tua conexão.</p>
-    <button onclick="location.reload()">TENTAR DE NOVO</button>
+    <div class="dot"></div>
+    <p id="msg">A ligar ao TOC… Vamos tentar de novo automaticamente.</p>
+    <button id="retry">TENTAR AGORA</button>
   </div>
+  <script>
+    var TARGET = 'https://toc-l8np.onrender.com/';
+    var box = document.getElementById('msg');
+    var left = 3;
+    function go() { location.replace(TARGET); }
+    document.getElementById('retry').onclick = go;
+    setInterval(function () {
+      left--;
+      if (left <= 0) { go(); return; }
+      box.textContent = 'A ligar ao TOC… nova tentativa em ' + left + 's.';
+    }, 1000);
+  </script>
 </body>
 </html>
