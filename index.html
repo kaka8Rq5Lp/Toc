@@ -572,20 +572,19 @@
         }
       }
     } catch (e) {}
-    /* limpa Favoritos: lixo (null do bug do coração) fora; default demo antigo zerado */
+    /* limpa Favoritos: lixo (null do bug do coração, números antigos de faixas fictícias) fora */
     try {
       var _f = JSON.parse(localStorage.getItem('toc.favs') || '[]');
       if (Array.isArray(_f)) {
-        var _c = _f.filter(function (x) { return (typeof x === 'string' && x) || (typeof x === 'number' && x >= 1 && x <= 6); });
-        if (_c.length && _c.every(function (x) { return [1,2,3,4,5,6].indexOf(x) !== -1; })) _c = [];
+        var _c = _f.filter(function (x) { return typeof x === 'string' && x; });
         if (JSON.stringify(_c) !== JSON.stringify(_f)) localStorage.setItem('toc.favs', JSON.stringify(_c));
       }
     } catch (e) {}
   </script>
-  <script src="bundle.js?v=26" defer></script>
+  <script src="bundle.js?v=27" defer></script>
   <script src="links.js?v=6" defer></script>
   <script src="install.js?v=1" defer></script>
-  <script src="player-bridge.js?v=130" defer></script>
+  <script src="player-bridge.js?v=131" defer></script>
   <script>
     window.addEventListener('load', function () {
       setTimeout(function () {
