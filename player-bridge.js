@@ -724,25 +724,41 @@
         armYtReadyWatch();
         return true;
       }
-      if (ytPaused) {
-        playReq = true; ytPaused = false;
-        try { ytPlayer.playVideo(); } catch (e) {}
-        ytSetState(ytCur, ytDur, false);
-        paintBar();
-        armYtReadyWatch();
-        setTimeout(function () {
-          try {
-            if (!ytOn || !playReq) return;
-            var ps = -1;
-            try { ps = ytPlayer && ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1; } catch (ePS) {}
-            if (ps !== 1 && ps !== 3) ytResumeBg();
-          } catch (e) {}
-        }, 1200);
-      } else {
+      /* decide pelo estado REAL do iframe: depois do restauro o ytPaused podia
+         ficar dessincronizado e o 1º clique no play não fazia nada. */
+      var ps = -1;
+      try { ps = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1; } catch (ePS) {}
+      var bufferingStuck = false;
+      if (ps === 3) {
+        var movedAt = window.__ytMovedAt || 0;
+        bufferingStuck = !movedAt || (Date.now() - movedAt > 4000);
+      }
+      if (ps === 1 || (ps === 3 && !bufferingStuck)) {
+        /* a tocar de verdade -> pausa */
         playReq = false; ytPaused = true;
         try { ytPlayer.pauseVideo(); } catch (e) {}
         ytSetState(ytCur, ytDur, true);
         paintBar();
+        return true;
+      }
+      /* não está a tocar (pausado/cued/unstarted/buffering preso) -> play */
+      playReq = true; ytPaused = false;
+      ytSetState(ytCur, ytDur, false);
+      paintBar();
+      if (ps === 2) {
+        /* pausa saudável: retoma sem recarregar o vídeo */
+        try { ytPlayer.playVideo(); } catch (e) {}
+        setTimeout(function () {
+          try {
+            if (!ytOn || !playReq) return;
+            var ps2 = ytPlayer && ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
+            if (ps2 !== 1 && ps2 !== 3) ytPlay(ytVid, currentKey, ytCur || 0, true);
+          } catch (e) {}
+        }, 1500);
+      } else {
+        /* cued/unstarted/buffering preso: recria já dentro do clique,
+           igual ao "seguinte" — que sempre resultou. */
+        ytPlay(ytVid, currentKey, ytCur || 0, true);
       }
       return true;
     } catch (e) { return false; }
@@ -781,10 +797,17 @@
         try {
           var c = ytPlayer.getCurrentTime() || 0;
           var d = ytPlayer.getDuration() || ytDur || 0;
-          /* seguro do ícone: lê o estado real (1=playing, 2=paused, 5=cued). Só ecrã + toggle. */
+          /* seguro do ícone: lê o estado real (1=playing, 2=paused, 5=cued).
+             3=buffering só conta como "a tocar" enquanto o tempo avança;
+             se ficar preso, o ícone volta a ▶ e o clique pode recriar o player. */
+          var lastC = window.__ytLastC;
+          var moved = typeof lastC === 'number' && lastC >= 0 && Math.abs(c - lastC) > 0.05;
+          window.__ytLastC = c;
+          if (moved) window.__ytMovedAt = Date.now();
           try {
             var ps = ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : -1;
-            if (ps === 1 || ps === 3) ytPaused = false;
+            if (ps === 1) { ytPaused = false; window.__ytMovedAt = Date.now(); }
+            else if (ps === 3) ytPaused = !(window.__ytMovedAt && Date.now() - window.__ytMovedAt < 4000);
             else if (ps === 2 || ps === 5 || ps === 0) ytPaused = true;
           } catch (ePS) {}
           ytCur = c; if (d) ytDur = d;
@@ -809,6 +832,10 @@
     var shouldPlay = autoplay !== false;
     playReq = shouldPlay;
     ytOn = true; ytVid = vid; ytCur = seekTo || 0; ytDur = 0; ytPaused = true; ytReady = false;
+    /* relógio: no restauro (autoplay=false) não há tolerância de buffering;
+       um 3 preso é logo tratado como pausa para o play recriar o player. */
+    window.__ytLastC = -1;
+    window.__ytMovedAt = shouldPlay ? Date.now() : 0;
     if (ytReadyTimer) { try { clearTimeout(ytReadyTimer); } catch (eT) {} ytReadyTimer = null; }
     currentKey = wkey || '';
     try { lastStopT = Date.now(); } catch (eLT) {}
@@ -831,7 +858,15 @@
               ytReady = true;
               if (ytReadyTimer) { try { clearTimeout(ytReadyTimer); } catch (eT) {} ytReadyTimer = null; }
               try { ev.target.setVolume(Math.round((SND.volume || 0.8) * 100)); } catch (x) {}
-              if (seekTo) { try { ev.target.seekTo(seekTo, false); ytCur = seekTo; } catch (x) {} }
+              if (seekTo) {
+                try {
+                  ev.target.seekTo(seekTo, false); ytCur = seekTo;
+                  /* o salto do seek não é "tempo a andar": sem isto um buffering
+                     preso no restauro parecia saudável durante 4s. */
+                  window.__ytLastC = seekTo;
+                } catch (x) {}
+              }
+              if (!playReq) window.__ytMovedAt = 0;
               /* intenção ATUAL (não a do restauro): carregar em play antes do onReady toca já */
               if (playReq) {
                 ytPaused = false;
