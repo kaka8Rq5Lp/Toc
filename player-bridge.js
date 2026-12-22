@@ -676,64 +676,30 @@
     if (ytBox && document.body.contains(ytBox)) return ytBox;
     ytBox = document.createElement('div');
     ytBox.id = 'toc-ytbox';
-    ytBox.style.cssText = 'position:fixed;right:14px;bottom:96px;z-index:76;width:min(340px,calc(100vw - 28px));background:#000;border:1px solid #2a2a2a;border-radius:14px;overflow:hidden;box-shadow:0 10px 34px rgba(0,0,0,.6);display:none;';
+    ytBox.style.cssText = 'position:fixed;right:14px;bottom:calc(102px + env(safe-area-inset-bottom,0px));z-index:78;width:min(360px,calc(100vw - 28px));background:#000;border:1px solid #2a2a2a;border-radius:14px;overflow:hidden;box-shadow:0 10px 34px rgba(0,0,0,.6);display:block;';
     ytBox.innerHTML =
       '<div style="display:flex;align-items:center;gap:8px;background:#111;padding:6px 9px;">' +
-        '<span style="font-size:10px;font-weight:900;color:#ff5a1f;">TOC</span>' +
+        '<span style="font-size:10px;font-weight:900;color:#ff5a1f;">YouTube</span>' +
         '<span id="toc-yt-t" style="flex:1;min-width:0;font-size:11px;color:#aaa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>' +
-        '<button id="toc-yt-x" title="Esconder vídeo (a música continua)" style="width:22px;height:22px;border:none;border-radius:50%;background:#222;color:#ccc;cursor:pointer;font-size:13px;line-height:1;">&times;</button>' +
       '</div>' +
       '<div id="toc-yt-mount" style="width:100%;aspect-ratio:16/9;background:#000;"></div>';
     document.body.appendChild(ytBox);
-    ytBox.querySelector('#toc-yt-x').onclick = function (ev) { ev.stopPropagation(); ytHideBox(); };
-    ytBoxHide(ytBox);
     return ytBox;
   }
-  /* iOS Safari recusa reproduzir um <video> dentro de display:none → erro do
-     iframe. No iPhone a caixa sai do ecrã (2px off-screen, still rendered). */
-  function isIOS() {
+  /* IFrame oficial tem de ficar visível (sem display:none nem off-screen) */
+  function ytBoxShow() {
+    var box = ensureYtBox();
     try {
-      return /iPad|iPhone|iPod/.test(navigator.userAgent || '') ||
-        (navigator.maxTouchPoints > 1 && /MacIntel/.test(navigator.platform || ''));
-    } catch (e) { return false; }
+      box.style.display = 'block';
+      box.style.visibility = 'visible';
+      box.style.opacity = '1';
+      box.style.pointerEvents = 'auto';
+      box.style.zIndex = '78';
+    } catch (e) {}
+    return box;
   }
   function ytBoxHide(box) {
-    try {
-      if (!box) return;
-      if (!isIOS()) { box.style.display = 'none'; return; }
-      box.style.display = 'block';
-      box.style.position = 'fixed';
-      box.style.left = '-9999px';
-      box.style.top = '0px';
-      box.style.right = 'auto';
-      box.style.bottom = 'auto';
-      box.style.width = '2px';
-      box.style.height = '2px';
-      box.style.opacity = '0.01';
-      box.style.pointerEvents = 'none';
-      box.style.zIndex = '-1';
-    } catch (e) {}
-  }
-  /* pill "▶ Vídeo": reaparece quando o user esconde a caixa mas a música continua */
-  function ensureYtOpenBtn() {
-    if (ytOpenBtn && document.body.contains(ytOpenBtn)) return ytOpenBtn;
-    ytOpenBtn = document.createElement('button');
-    ytOpenBtn.id = 'toc-yt-open';
-    ytOpenBtn.title = 'Ver vídeo';
-    ytOpenBtn.style.cssText = 'position:fixed;right:14px;bottom:96px;z-index:76;height:36px;padding:0 14px;border-radius:999px;background:#111;border:1px solid #ff5a1f88;color:#ff5a1f;font:800 12px Inter,system-ui,sans-serif;cursor:pointer;display:none;box-shadow:0 6px 20px rgba(0,0,0,.5);';
-    ytOpenBtn.innerHTML = '&#9654; V&iacute;deo';
-    ytOpenBtn.onclick = function () { ytShowBox(); };
-    document.body.appendChild(ytOpenBtn);
-    return ytOpenBtn;
-  }
-  /* × só esconde a caixa: o áudio do iframe continua a tocar na player bar */
-  function ytHideBox() {
-    try { ytBoxHide(ytBox); } catch (e) {}
-    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
-  }
-  function ytShowBox() {
-    try { ytBoxHide(ensureYtBox()); } catch (e) {}
-    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
+    try { if (box) box.style.display = 'none'; } catch (e) {}
   }
   function ytSetState(cur, dur, paused) {
     try {
@@ -748,7 +714,6 @@
     } catch (e) {}
     ytOn = false; ytVid = ''; ytCur = 0; ytDur = 0; ytPaused = true;
     try { ytBoxHide(ytBox); } catch (e) {}
-    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (e) {}
   }
   function ytSeek(sec) {
     try {
@@ -838,56 +803,42 @@
         } catch (e) {}
       }, 500);
   }
-  /* toca vídeo YouTube; gen invalida se o utilizador mudar de faixa a caminho */
-  function ytPlay(vid, wkey, seekTo) {
+  /* toca vídeo YouTube no IFrame oficial visível; gen invalida se o utilizador mudar de faixa */
+  function ytPlay(vid, wkey, seekTo, autoplay) {
     if (!vid) return;
     var myGen = playGen;
-    playReq = true;
+    var shouldPlay = autoplay !== false;
+    playReq = shouldPlay;
     ytOn = true; ytVid = vid; ytCur = seekTo || 0; ytDur = 0; ytPaused = true;
     currentKey = wkey || '';
     try { lastStopT = Date.now(); } catch (eLT) {}
     try { SND.pause(); } catch (e) {}
-    /* fallback p/ servidor: iframe falhou (iOS) ou nunca arrancou → áudio igual */
-    var ytFellBack = false;
-    function ytServerFallback() {
-      if (ytFellBack) return;
-      if (myGen !== playGen || !playReq) return;
-      ytFellBack = true;
-      try { if (ytPlayer && ytPlayer.destroy) ytPlayer.destroy(); } catch (xD) {}
-      ytPlayer = null;
-      ytOn = false;
-      toast('A ligar áudio pelo servidor…');
-      resolveStream(now.title, now.artist, 'https://www.youtube.com/watch?v=' + vid, ytDur || 0).then(function (su) {
-        if (myGen !== playGen) return;
-        var src = proxify(su);
-        if (src) { assignSrc(src, wkey); SND.play().catch(function () { toast('Carrega play para ouvir'); }); }
-        else toast('Sem áudio para esta faixa');
-      }).catch(function () { failPause('Não deu para tocar — tenta outro resultado'); });
-      paintBar();
-    }
-    var box = ensureYtBox();
-    ytBoxHide(box); /* tela YT eliminada: áudio continua, sem caixa visível */
-    try { if (ytOpenBtn) ytOpenBtn.style.display = 'none'; } catch (eP) {}
+    var box = ytBoxShow();
     try { box.querySelector('#toc-yt-t').textContent = now.title + (now.artist ? ' — ' + now.artist : ''); } catch (e) {}
+    try { paintBar(); } catch (ePB) {}
     loadYtApi().then(function (YT) {
       if (myGen !== playGen) return; /* já mudou de faixa */
       function mkPlayer() {
         var mount = box.querySelector('#toc-yt-mount');
-        if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ensureYtBox(); ytBoxHide(box); mount = box.querySelector('#toc-yt-mount'); }
+        if (!mount) { try { if (ytBox) ytBox.remove(); } catch (e0) {} ytBox = null; box = ytBoxShow(); mount = box.querySelector('#toc-yt-mount'); }
         ytPlayer = new YT.Player(mount, {
           videoId: vid,
           width: '100%', height: '100%',
-          playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1, modestbranding: 1, origin: location.origin },
+          playerVars: { autoplay: shouldPlay ? 1 : 0, controls: 1, rel: 0, playsinline: 1, modestbranding: 1, origin: location.origin },
           events: {
             onReady: function (ev) {
               if (myGen !== playGen) { try { ev.target.stopVideo(); } catch (x) {} return; }
               try { ev.target.setVolume(Math.round((SND.volume || 0.8) * 100)); } catch (x) {}
               if (seekTo) { try { ev.target.seekTo(seekTo, false); ytCur = seekTo; } catch (x) {} }
-              try { ev.target.playVideo(); } catch (x) {}
-              /* autoplay bloqueado no 1º call (sem ativação de utilizador): 2ª tentativa aos 2.5s */
-              setTimeout(function () {
-                try { if (myGen === playGen && ytOn && ytPaused && playReq) ev.target.playVideo(); } catch (x) {}
-              }, 2500);
+              if (playReq && shouldPlay) {
+                try { ev.target.playVideo(); } catch (x) {}
+                /* autoplay bloqueado no 1º call: 2ª tentativa aos 2.5s */
+                setTimeout(function () {
+                  try { if (myGen === playGen && ytOn && ytPaused && playReq) ev.target.playVideo(); } catch (x) {}
+                }, 2500);
+              } else {
+                try { ev.target.pauseVideo(); } catch (x) {}
+              }
             },
             onStateChange: function (ev) {
               if (myGen !== playGen || !ytOn) return;
@@ -908,10 +859,15 @@
                 paintBar();
               } catch (x) {}
             },
-            onError: function () {
+            onError: function (ev) {
               if (myGen !== playGen) return;
-              /* iOS/erros do iframe: em vez de morrer, tenta o áudio do servidor */
-              ytServerFallback();
+              var code = ev && ev.data;
+              var msg = 'Este vídeo não permite reprodução incorporada';
+              if (code === 100) msg = 'Vídeo indisponível ou removido';
+              else if (code === 2) msg = 'Link do vídeo inválido';
+              else if (code === 5) msg = 'Vídeo não toca neste browser';
+              try { ytStop(); } catch (x) {}
+              failPause(msg);
             }
           }
         });
@@ -923,22 +879,17 @@
       mkPlayer();
       /* relógio: __tocState/letras continuam a andar sem events */
       startYtClock();
-      /* watchdog: se o iframe nunca chegar a PLAYING em 7s, vai p/ servidor (agora funciona) */
+      /* watchdog: só repete playVideo() se o iframe ainda não arrancou */
       setTimeout(function () {
-        try { if (myGen === playGen && ytOn && ytPaused) ytServerFallback(); } catch (e) {}
+        try {
+          if (myGen === playGen && ytOn && ytPaused && playReq && ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+        } catch (e) {}
       }, 7000);
     }).catch(function () {
       if (myGen !== playGen) return;
-      toast('A ligar… a tentar áudio pelo servidor…');
-      ytOn = false;
-      /* fallback: tenta o stream do servidor (?yt=1) */
-      resolveStream(now.title, now.artist, 'https://www.youtube.com/watch?v=' + vid, ytDur || 0).then(function (su) {
-        if (myGen !== playGen) return;
-        var src = proxify(su);
-        if (src) { assignSrc(src, wkey); SND.play().catch(function () {}); }
-        else toast('Sem áudio para esta faixa');
-      }).catch(function () { toast('Falha ao ligar — tenta de novo'); });
-      paintBar();
+      try { ytStop(); } catch (x) {}
+      failPause('Não deu para carregar o player do YouTube — verifica a ligação');
+      try { paintBar(); } catch (e) {}
     });
   }
 
@@ -1129,6 +1080,13 @@
     var isOwnAudio = isCatalog || isDirectAudioUrl(refUrl);
     renderSheet();
     openNowPlayingView();
+    /* YouTube oficial: IFrame visível no browser do utilizador (sem proxy/extração) */
+    if (ytVid) {
+      lastDemoId = 0;
+      if (myGen !== playGen) return;
+      ytPlay(ytVid, wkey, 0);
+      return;
+    }
     /* catálogo local/Supabase/GitHub Releases: toca já, sem passar pelo /api/stream */
     if (isOwnAudio && refUrl) {
       lastDemoId = 0;
@@ -1137,12 +1095,12 @@
       SND.play().catch(function () { toast('Carrega play para ouvir'); });
       return;
     }
-    /* YouTube desligado: se só há link YouTube, procura a faixa no catálogo local */
-    if (ytVid || !refUrl) {
+    /* sem URL: tenta achar a mesma faixa no catálogo local */
+    if (!refUrl) {
       lastDemoId = 0;
       catalogLookup(ref.title, ref.uploader, function (hit) {
         if (myGen !== playGen) return;
-        if (!hit) { failPause('YouTube desativado — faixa não encontrada na biblioteca local'); return; }
+        if (!hit) { failPause('Faixa não encontrada na biblioteca local'); return; }
         assignSrc(hit.url, wkey);
         SND.play().catch(function () { toast('Carrega play para ouvir'); });
       });
@@ -1282,11 +1240,15 @@
           var rk = currentKey;
           var rGen = playGen;
           var refUrl = cur.ref.url || '';
-          var refYt = ytIdFromUrl(cur.ref.original_url || refUrl) || cur.ref.source === 'youtube';
-          if (refYt || !refUrl) {
+          var refYtId = ytIdFromUrl(cur.ref.original_url || refUrl);
+          if (refYtId) {
+            ytPlay(refYtId, rk, 0, true);
+            return;
+          }
+          if (!refUrl || cur.ref.source === 'youtube') {
             catalogLookup(cur.ref.title, cur.ref.uploader, function (hit) {
               if (currentKey !== rk || rGen !== playGen) return;
-              if (!hit) { failPause('YouTube desativado — faixa não encontrada na biblioteca local'); return; }
+              if (!hit) { failPause('Faixa não encontrada na biblioteca local'); return; }
               assignSrc(hit.url, rk);
               SND.play().catch(function () {});
             });
@@ -1792,6 +1754,59 @@
   }
 
   /* catálogo online do TOC: entra na Biblioteca como faixas "Online" */
+  var CATALOG_CACHE_KEY = 'toc.catalog.v1';
+  var catalogFetchP = null;
+  function normCat(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function catalogCacheRead() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(CATALOG_CACHE_KEY) || 'null');
+      if (raw && Array.isArray(raw.results)) return raw.results.filter(function (c) { return c && c.src; });
+    } catch (e) {}
+    return [];
+  }
+  function catalogCacheSave(list) {
+    try { localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify({ t: Date.now(), results: list })); } catch (e) {}
+  }
+  /* fetch com timeout + retry: o Render free pode estar a acordar (cold start) */
+  function fetchJsonTimed(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var done = false, ctrl = null, timer = null;
+      function finish(fn, val) {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        fn(val);
+      }
+      try {
+        if (typeof AbortController !== 'undefined') ctrl = new AbortController();
+      } catch (e) {}
+      timer = setTimeout(function () {
+        try { if (ctrl) ctrl.abort(); } catch (e) {}
+        finish(reject, new Error('timeout'));
+      }, timeoutMs || 20000);
+      fetch(url, ctrl ? { signal: ctrl.signal } : {}).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function (d) { finish(resolve, d); }).catch(function (e) { finish(reject, e); });
+    });
+  }
+  function fetchJsonRetry(url, tries, timeoutMs, onRetry) {
+    tries = Math.max(1, Number(tries) || 1);
+    return new Promise(function (resolve, reject) {
+      var attempt = 0;
+      function go() {
+        attempt++;
+        fetchJsonTimed(url, timeoutMs).then(resolve).catch(function (err) {
+          if (attempt >= tries) { reject(err); return; }
+          if (onRetry) { try { onRetry(attempt, err); } catch (e) {} }
+          setTimeout(go, Math.min(5000, 1200 * attempt));
+        });
+      }
+      go();
+    });
+  }
   function catalogMatchTitle(ref) {
     var nt = norm(ref && ref.title), na = norm(ref && ref.uploader);
     for (var i = 0; i < catalogAll.length; i++) {
@@ -1803,42 +1818,109 @@
     }
     return null;
   }
-  function loadCatalog() {
-    fetch('/api/catalog').then(function (r) { return r.json(); }).then(function (d) {
-      catalogAll = ((d && d.results) || []).filter(function (c) { return c && c.src; });
-      catalogAll.sort(function (a, b) {
-        return String(a.artist || '').localeCompare(String(b.artist || ''), 'pt') || String(a.title || '').localeCompare(String(b.title || ''), 'pt');
-      });
-      var changed = false;
-      /* links YouTube antigos guardados: aponta para a mesma faixa no catálogo */
-      for (var w = 0; w < weblib.length; w++) {
-        var wt = weblib[w] && weblib[w].track;
-        if (!wt || wt.kind !== 'web' || !wt.ref) continue;
-        var oldUrl = wt.ref.url || wt.ref.original_url || '';
-        if (!/youtube\.com|youtu\.be/i.test(oldUrl) && wt.ref.source !== 'youtube') continue;
-        var hit = catalogMatchTitle(wt.ref);
-        if (!hit) continue;
-        wt.ref.url = hit.src;
-        wt.ref.original_url = hit.src;
-        wt.ref.source = 'catalog';
-        wt.ref.duration = hit.duration || 0;
-        changed = true;
+  function catalogToResult(c) {
+    var dur = Number(c.duration) || 0;
+    return {
+      id: 'toc_' + (c.id || ''),
+      title: c.title || 'Sem título',
+      uploader: c.artist || '',
+      duration: dur,
+      duration_str: dur ? fmt(dur) : '--:--',
+      thumbnail: c.cover || '/toc_slogan_5.png',
+      url: c.src || '',
+      original_url: c.src || '',
+      source: 'catalog',
+      source_label: 'TOC',
+      kind: 'catalog',
+      is_preview: false
+    };
+  }
+  /* mesma lógica do /api/search (server.js catalogHits): todas as palavras >=2 no título/artista/álbum/tags */
+  function searchCatalogLocal(q, limit) {
+    var words = normCat(q).split(' ').filter(function (w) { return w.length >= 2; });
+    limit = Math.max(1, Number(limit) || 20);
+    var out = [];
+    for (var i = 0; i < catalogAll.length && out.length < limit; i++) {
+      var x = catalogAll[i];
+      if (!x || !x.src) continue;
+      if (words.length) {
+        var hay = normCat((x.title || '') + ' ' + (x.artist || '') + ' ' + (x.album || '') + ' ' + ((x.tags || []).join(' ')));
+        var ok = true;
+        for (var w = 0; w < words.length; w++) {
+          if (hay.indexOf(words[w]) === -1) { ok = false; break; }
+        }
+        if (!ok) continue;
       }
-      if (changed) { webSave(); try { syncGlobals(); } catch (e) {} }
-      try { renderSheet(); } catch (e) {}
-    }).catch(function () {});
+      out.push(catalogToResult(x));
+    }
+    return out;
+  }
+  function applyCatalog(list, persist) {
+    catalogAll = (list || []).filter(function (c) { return c && c.src; });
+    catalogAll.sort(function (a, b) {
+      return String(a.artist || '').localeCompare(String(b.artist || ''), 'pt') || String(a.title || '').localeCompare(String(b.title || ''), 'pt');
+    });
+    if (persist) catalogCacheSave(catalogAll);
+    var changed = false;
+    /* links YouTube antigos guardados: aponta para a mesma faixa no catálogo */
+    for (var w = 0; w < weblib.length; w++) {
+      var wt = weblib[w] && weblib[w].track;
+      if (!wt || wt.kind !== 'web' || !wt.ref) continue;
+      var oldUrl = wt.ref.url || wt.ref.original_url || '';
+      if (!/youtube\.com|youtu\.be/i.test(oldUrl) && wt.ref.source !== 'youtube') continue;
+      var hit = catalogMatchTitle(wt.ref);
+      if (!hit) continue;
+      wt.ref.url = hit.src;
+      wt.ref.original_url = hit.src;
+      wt.ref.source = 'catalog';
+      wt.ref.duration = hit.duration || 0;
+      changed = true;
+    }
+    if (changed) { webSave(); try { syncGlobals(); } catch (e) {} }
+    try { renderSheet(); } catch (e) {}
+  }
+  function loadCatalogFromServer(tries, announce) {
+    if (catalogFetchP) return catalogFetchP;
+    catalogFetchP = fetchJsonRetry('/api/catalog', tries || 4, 20000, function () {
+      if (announce) toast('A acordar o serviço…');
+    }).then(function (d) {
+      var list = ((d && d.results) || []).filter(function (c) { return c && c.src; });
+      if (!list.length) return;
+      applyCatalog(list, true);
+    }).catch(function () { return null; }).then(function () {
+      catalogFetchP = null;
+    });
+    return catalogFetchP;
+  }
+  function loadCatalog() {
+    var cached = catalogCacheRead();
+    if (cached.length) {
+      applyCatalog(cached, false);
+      /* mostra já o catálogo guardado e actualiza em segundo plano (imune ao sleep) */
+      loadCatalogFromServer(3, false);
+      return;
+    }
+    loadCatalogFromServer(4, false);
   }
 
   /* YouTube desligado: procura a mesma faixa no catálogo local do servidor */
   function catalogLookup(title, artist, cb) {
     var q = ((title || '') + ' ' + (artist || '')).trim();
     if (!q) { cb(null); return; }
-    fetch('/api/search?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (d) {
-      var rs = (d && d.results) || [];
+    function pick(rs) {
       for (var i = 0; i < rs.length; i++) {
-        if (rs[i] && rs[i].source === 'catalog' && rs[i].url) { cb(rs[i]); return; }
+        if (rs[i] && rs[i].source === 'catalog' && rs[i].url) return rs[i];
       }
-      cb(null);
+      return null;
+    }
+    if (catalogAll.length) {
+      var localHit = pick(searchCatalogLocal(q, 20));
+      if (localHit) { cb(localHit); return; }
+    }
+    fetchJsonRetry('/api/search?q=' + encodeURIComponent(q), 2, 15000, function () {
+      toast('A acordar o serviço…');
+    }).then(function (d) {
+      cb(pick((d && d.results) || []));
     }).catch(function () { cb(null); });
   }
 
@@ -1847,13 +1929,42 @@
     q = (q || '').trim();
     if (!q) return;
     lastQuery = q;
-    toast('A buscar "' + q + '"…');
-    fetch('/api/search?q=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (d) {
-      webResults = (d && d.results) || [];
-      if (!webResults.length) { toast('Sem resultados para "' + q + '"'); return; }
+    function merge(a, b) {
+      var out = [], seen = {};
+      (a || []).concat(b || []).forEach(function (r) {
+        if (!r) return;
+        var k = String(r.id || r.url || ((r.title || '') + '|' + (r.uploader || '')));
+        if (seen[k]) return;
+        seen[k] = 1;
+        out.push(r);
+      });
+      return out;
+    }
+    function show(results, msg) {
+      webResults = results || [];
+      if (!webResults.length) { toast(msg || ('Sem resultados para "' + q + '"')); return; }
       openSheet('web');
-      toast(webResults.length + ' resultados • toca para ouvir');
-    }).catch(function () { toast('Falha na busca — verifica a net'); });
+      try { if (sheetTab === 'web') renderSheet(); } catch (e) {}
+      toast(msg || (webResults.length + ' resultados • toca para ouvir'));
+    }
+    /* catálogo já em cache: busca local instantânea, sem depender do Render */
+    var local = catalogAll.length ? (searchCatalogLocal(q, 20) || []) : [];
+    if (local.length) show(local, local.length + ' resultados locais • a procurar YouTube…');
+    else toast('A buscar "' + q + '"…');
+    fetchJsonRetry('/api/search?q=' + encodeURIComponent(q), catalogAll.length ? 2 : 4, 20000, function () {
+      if (!local.length) toast('A acordar o serviço…');
+    }).then(function (d) {
+      if (lastQuery !== q) return;
+      var results = (d && d.results) || [];
+      if (results.length && !catalogAll.length) loadCatalogFromServer(2, false);
+      var merged = merge(local, results);
+      if (!merged.length) { toast('Sem resultados para "' + q + '"'); return; }
+      show(merged);
+    }).catch(function () {
+      if (lastQuery !== q) return;
+      if (local.length) { show(local, local.length + ' resultados locais • YouTube indisponível agora'); return; }
+      toast('Serviço a acordar — tenta outra vez daqui a pouco');
+    });
   }
   function hookSearch() {
     try {
@@ -1913,6 +2024,17 @@
     /* Deezer (preview) e web: resolver SEMPRE a faixa completa — nunca guardar o preview de ~30s */
     if (r.source === 'youtube' || /youtube\.com|youtu\.be/i.test(r.original_url || r.url || '')) {
       toast('Não dá para guardar offline — mas toca aqui na hora');
+      return;
+    }
+    /* catálogo local/GitHub Releases: download directo, sem passar pelo /api/stream */
+    var directDownload = r.source === 'catalog' || r.kind === 'catalog' || /github\.com|githubusercontent\.com/i.test(r.url || '');
+    if (directDownload) {
+      toast('A descarregar…');
+      fetch(r.url).then(function (r2) {
+        if (!r2.ok) throw new Error('http ' + r2.status);
+        return r2.blob();
+      }).then(function (blob) { doStore(blob, r.title || 'Resultado web'); })
+        .catch(function () { toast('Falha ao descarregar'); });
       return;
     }
     toast('A buscar faixa completa…');
@@ -2715,10 +2837,13 @@
     if (sheetTab === 'web') {
       h += '<div style="font-size:11px;color:#666;margin-bottom:8px;">Busca real • "' + esc(lastQuery) + '" • 1 clique toca e guarda na Biblioteca • sem duplicar</div>';
       h += webResults.length ? webResults.map(function (r, ix) {
+        var badge = r.source === 'youtube'
+          ? '<span style="color:#ff5a1f;font-weight:800;">YouTube</span>'
+          : (r.source === 'catalog' || r.kind === 'catalog' ? '<span style="color:#4ade80;font-weight:800;">TOC</span>' : '');
         return '<div data-wr="' + ix + '" data-a="play-web" data-id="' + ix + '" title="Tocar" style="display:flex;align-items:center;gap:8px;background:#161616;border:1px solid #222;border-radius:12px;padding:8px 10px;margin-top:8px;cursor:pointer;">' +
           (r.thumbnail ? '<img src="' + r.thumbnail.replace(/"/g, '') + '" loading="lazy" style="width:42px;height:42px;border-radius:8px;object-fit:cover;flex-shrink:0;" onerror="this.style.display=\'none\'">' : '') +
           '<div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(r.title) + '</div>' +
-          '<div style="font-size:10px;color:#666;">' + esc(r.uploader || '') + ' • ' + esc(r.duration_str || '') + '</div></div>' +
+          '<div style="font-size:10px;color:#666;">' + (badge ? badge + ' • ' : '') + esc(r.uploader || '') + ' • ' + esc(r.duration_str || '') + '</div></div>' +
           btn('play-web', ix, '&#9654;', 'Tocar') +
           '<button data-a="save-web" data-id="' + ix + '" title="Adicionar à biblioteca" style="height:30px;border-radius:999px;background:#1e1e1e;border:1px solid #ff5a1f88;color:#ff5a1f;cursor:pointer;font-size:11px;font-weight:800;padding:0 10px;flex-shrink:0;">&#8681; Biblioteca</button>' +
           btn('menu-web', ix, '⋯', 'Mais opções') + '</div>';
@@ -4382,8 +4507,11 @@
           assignSrc(refUrl, wkey);
           try { SND.pause(); } catch (e) {}
           seekWhenReady(st.cur);
-        } else if (ytid || !refUrl || ref.source === 'youtube') {
-          /* YouTube desligado: retoma a mesma faixa a partir da biblioteca local */
+        } else if (ytid) {
+          /* retoma o vídeo no IFrame oficial em pausa, na posição guardada */
+          ytPlay(ytid, wkey, st.cur || 0, false);
+        } else if (!refUrl || ref.source === 'youtube') {
+          /* sem id YouTube: tenta achar a mesma faixa na biblioteca local */
           catalogLookup(ref.title, ref.uploader, function (hit) {
             if (!hit || myGen !== playGen || _restored !== true) return;
             if (trackKey(t) !== wantKey()) return;

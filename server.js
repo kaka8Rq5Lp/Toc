@@ -11,6 +11,7 @@ loadEnv(path.join(ROOT, '.env'));
 const PORT = Number(process.env.PORT) || 3001;
 const TOC_DB_FILE = path.resolve(ROOT, process.env.TOC_DB || 'toc.db');
 const YTDLP = path.join(ROOT, 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
+const YOUTUBE_API_KEY = String(process.env.YOUTUBE_API_KEY || '').trim();
 
 /* ---------- helpers API (cópia da estrutura toca_web) ---------- */
 function secondsToTime(s) {
@@ -548,17 +549,70 @@ function archTitleHit(title, q) {
   return words.some((w) => t.includes(' ' + w));
 }
 /* YouTube: só música (30s–25min; fora disso é podcast/compilação). Traz duração real
-   e o vídeo exato — o play resolve direto sem nova busca (muito mais rápido). */
+   e o vídeo exato — o play abre no IFrame oficial no browser do utilizador. */
+function isoDurationSeconds(iso) {
+  const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(String(iso || ''));
+  if (!m) return 0;
+  return Math.round((+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0));
+}
+function ytSearchResult(videoId, title, uploader, dur) {
+  return {
+    id: 'yt_' + videoId, title: title || 'Sem título', uploader: uploader || 'YouTube',
+    duration: dur || 0, duration_str: secondsToTime(dur),
+    thumbnail: 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg',
+    url: 'https://www.youtube.com/watch?v=' + videoId, original_url: 'https://www.youtube.com/watch?v=' + videoId,
+    source: 'youtube', source_label: 'YouTube', is_preview: false,
+  };
+}
+/* caminho oficial: YouTube Data API v3 (precisa de YOUTUBE_API_KEY no ambiente) */
+async function searchYoutubeApi(q, limit) {
+  if (!YOUTUBE_API_KEY) return [];
+  try {
+    const max = Math.min(Math.max(limit || 10, 1), 25);
+    const p = new URLSearchParams({
+      part: 'snippet', type: 'video', videoCategoryId: '10', maxResults: String(max),
+      q: String(q || '').trim(), key: YOUTUBE_API_KEY,
+      fields: 'items(id/videoId,snippet(title,channelTitle))',
+    });
+    const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + p.toString(), { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) { console.error('[youtube-api] search', r.status); return []; }
+    const d = await r.json();
+    const items = (d && d.items) || [];
+    const ids = items.map((x) => x && x.id && x.id.videoId).filter(Boolean);
+    if (!ids.length) return [];
+    const durs = {};
+    try {
+      const vp = new URLSearchParams({
+        part: 'contentDetails', id: ids.join(','), key: YOUTUBE_API_KEY,
+        fields: 'items(id,contentDetails/duration)',
+      });
+      const vr = await fetch('https://www.googleapis.com/youtube/v3/videos?' + vp.toString(), { signal: AbortSignal.timeout(3000) });
+      if (vr.ok) {
+        const vd = await vr.json();
+        for (const it of (vd && vd.items) || []) {
+          const sec = isoDurationSeconds(it && it.contentDetails && it.contentDetails.duration);
+          if (it && it.id && sec) durs[it.id] = sec;
+        }
+      }
+    } catch (e) { /* duração é opcional */ }
+    return items.map((x) => {
+      const vid = x && x.id && x.id.videoId;
+      if (!vid) return null;
+      const dur = durs[vid] || 0;
+      if (dur && (dur < 30 || dur > 1500)) return null;
+      const sn = x.snippet || {};
+      return ytSearchResult(vid, sn.title, sn.channelTitle, dur);
+    }).filter(Boolean);
+  } catch (e) { console.error('[youtube-api]', e.message); return []; }
+}
 async function searchYoutube(q, limit) {
   try {
-    const hits = await innertubeSearch(q, limit || 6);
-    return hits.map((h) => ({
-      id: 'yt_' + h.id, title: h.title || 'Sem título', uploader: h.uploader || 'YouTube',
-      duration: h.dur || 0, duration_str: secondsToTime(h.dur),
-      thumbnail: 'https://i.ytimg.com/vi/' + h.id + '/hqdefault.jpg',
-      url: 'https://www.youtube.com/watch?v=' + h.id, original_url: 'https://www.youtube.com/watch?v=' + h.id,
-      source: 'youtube', source_label: 'YouTube', is_preview: false,
-    }));
+    if (YOUTUBE_API_KEY) {
+      const official = await searchYoutubeApi(q, limit || 10);
+      if (official.length) return official;
+    }
+    const hits = await innertubeSearch(q, limit || 10);
+    return hits.map((h) => ytSearchResult(h.id, h.title, h.uploader, h.dur || 0));
   } catch (e) { console.error('[YouTube]', e.message); return []; }
 }
 async function searchArchive(q, limit) {
@@ -773,7 +827,9 @@ async function handleApi(req, res, url, p) {
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json(res, { error: 'Query vazia' }, 400);
-    const cached = searchCacheGet(q);
+    const withYt = url.searchParams.get('yt') !== '0';
+    const cacheKey = q + (withYt ? '|yt' : '|cat');
+    const cached = searchCacheGet(cacheKey);
     if (cached) return json(res, { results: cached, cached: true }, 200, req);
     /* Catálogo próprio (Supabase ou JSON local) */
     const catRows = await searchOwnCatalog(q, 20);
@@ -791,9 +847,14 @@ async function handleApi(req, res, url, p) {
       kind: 'catalog',
       is_preview: false
     }));
-    /* MODO BIBLIOTECA LOCAL: só catálogo próprio — YouTube desligado */
-    const results = catHits;
-    searchCacheSet(q, results);
+    /* YouTube (Data API oficial se houver chave; Innertube como fallback) */
+    let youtube = [];
+    if (withYt) {
+      const cap = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve([]), ms || 7000))]);
+      try { youtube = await cap(searchYoutube(q, 10).catch(() => []), 7000); } catch (e) { youtube = []; }
+    }
+    const results = [...catHits, ...(youtube || [])];
+    searchCacheSet(cacheKey, results);
     return json(res, { results }, 200, req);
   }
   if (p === '/api/lyrics') {
