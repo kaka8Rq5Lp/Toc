@@ -50,6 +50,18 @@
   /* ---------- estado ---------- */
   var SND = new Audio();
   SND.preload = 'auto';
+  /* iOS 17+: declara o áudio como "playback" — sem isto o Safari/WKWebView pausa
+     a música ao bloquear o ecrã (categoria ambient). Embutido no PWA standalone
+     e no WebView da app nativa (AppDelegate também configura AVAudioSession). */
+  function setupIOSAudioSession() {
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (e) {}
+  }
+  setupIOSAudioSession();
+  try { document.addEventListener('pointerdown', setupIOSAudioSession, { once: true, passive: true }); } catch (e) {}
   /* YouTube IFrame: música exacta, corre no browser do utilizador (sem extração) */
   var ytApiP = null, ytPlayer = null, ytOn = false, ytVid = '', ytCur = 0, ytDur = 0, ytPaused = true, ytBox = null, ytOpenBtn = null;
   var mode = 'demo'; // 'demo' | 'sheet'
