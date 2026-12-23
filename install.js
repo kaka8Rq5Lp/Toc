@@ -1,19 +1,18 @@
 (() => {
   /* Instalação/atualização da TOC:
      - Browser (telemóvel): se a app nativa estiver instalada sugere abrir a app;
-       se não estiver (ou foi desinstalada) volta a pedir a instalação do APK.
-       O estado é sempre revalidado no arranque e ao voltar à página — nunca se
-       confia para sempre numa cache antiga do localStorage.
+       se não estiver (ou foi desinstalada) pede a instalação do APK. No Android,
+       uma cache antiga nunca substitui a deteção atual da app.
      - App nativa (Capacitor): compara a versão instalada com a última release
        publicada e pede atualização quando há uma versão nova.
-     - PWA/web: quando um service worker novo assume controlo, pede para
-       atualizar (recarregar) em vez de ficar na versão antiga. */
+     - Web: avisa sobre releases Android e sobre novas versões do service worker. */
   const INSTALLED_KEY = 'toc.app.installed.v3';
   const LEGACY_INSTALLED_KEYS = ['toc.app.installed.v2'];
   const INSTALLED_TTL_MS = 7 * 24 * 60 * 60 * 1000; /* cache de deteção: só fallback */
   const APK_URL = '/download/android';
   const ANDROID_PACKAGE = 'ao.toc.app';
-  const ANDROID_OPEN_URL = 'intent://open/#Intent;scheme=toc;package=ao.toc.app;end';
+  const ANDROID_OPEN_URL = 'intent://open/#Intent;scheme=toc;package=ao.toc.app;S.browser_fallback_url=' +
+    encodeURIComponent(location.origin + APK_URL) + ';end';
   const API_BASE = String(window.TOC_API_BASE || '').replace(/\/+$/, '');
   const VERSION_URL = API_BASE + '/api/app-version';
   const RELEASES_API = 'https://api.github.com/repos/kaka8Rq5Lp/Toc/releases/latest';
@@ -82,8 +81,8 @@
   function showUpdateBanner(opts) {
     opts = opts || {};
     const id = String(opts.id || opts.name || 'update');
-    try { if (sessionStorage.getItem('toc.update.dismissed') === id) return; } catch (e) {}
-    if (document.getElementById('toc-update-banner')) return;
+    try { if (sessionStorage.getItem('toc.update.dismissed') === id) return false; } catch (e) {}
+    if (document.getElementById('toc-update-banner')) return false;
     const el = document.createElement('div');
     el.id = 'toc-update-banner';
     el.className = 'app-update-banner';
@@ -111,6 +110,7 @@
     close.addEventListener('click', () => {
       try { sessionStorage.setItem('toc.update.dismissed', id); } catch (e) {}
       el.remove();
+      if (opts.onClose) opts.onClose();
     });
     el.append(icon, text);
     if (opts.action) el.append(btn);
@@ -121,6 +121,22 @@
         document.body.append(el);
       } catch (e) { setTimeout(mount, 200); }
     })();
+    return true;
+  }
+
+  function downloadApk(url, btn, text) {
+    const link = document.createElement('a');
+    link.href = url || APK_URL;
+    link.download = 'Toc.apk';
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    if (btn) {
+      btn.textContent = 'A descarregar…';
+      btn.disabled = true;
+    }
+    if (text) text.textContent = 'A descarregar a nova versão… abre a notificação de descarga e toca em Instalar.';
   }
 
   /* ---------- app nativa: verificar atualização da release ---------- */
@@ -157,18 +173,7 @@
             title: 'Atualizar TOC',
             text: 'Nova versão da TOC disponível' + versionTxt + ownTxt + '. Toca em Atualizar para instalar.',
             action: 'Atualizar',
-            onAction: (btn, text) => {
-              const link = document.createElement('a');
-              link.href = latest.apkUrl || APK_URL;
-              link.download = 'Toc.apk';
-              link.rel = 'noopener';
-              document.body.append(link);
-              link.click();
-              link.remove();
-              btn.textContent = 'A descarregar…';
-              btn.disabled = true;
-              text.textContent = 'A descarregar a nova versão… abre a notificação de descarga e toca em Instalar.';
-            }
+            onAction: (btn, text) => downloadApk(latest.apkUrl, btn, text)
           });
         }, 1200);
       });
@@ -276,7 +281,13 @@
   let banner = null;
   let manualTimer = null;
   let installedKind;
+  let installedDetectionSource = 'none';
   let detectedOnce = false;
+  let webReleaseNoticeActive = false;
+  let webReleaseDownloadStarted = false;
+  let initialDetectionPromise = null;
+
+  const WEB_RELEASE_NOTICE_KEY = 'toc.web.release.notice.v1';
 
   function hide() {
     if (banner) { banner.remove(); banner = null; }
@@ -335,13 +346,32 @@
     });
   }
 
+  function showCurrentInstallState() {
+    if (webReleaseNoticeActive) return;
+    if (installedKind) { showInstalledSuggestion(); return; }
+    if (isAndroid) { scheduleAfter(showAndroidApkInstall, 1800); return; }
+    if (deferredPrompt) { showDeferredInstallPrompt(); return; }
+    if (isIOS && isSafari) {
+      scheduleAfter(() => showManualInstall('Instala o TOC: toca em Partilhar e em "Adicionar ao ecrã principal".'), 2500);
+    } else {
+      scheduleAfter(() => showManualInstall('Instala o TOC: abre o menu do browser e escolhe "Instalar app" ou "Adicionar ao ecrã principal".'), 3000);
+    }
+  }
+
   function showAndroidApkInstall() {
     if (installedKind) { showInstalledSuggestion(); return; }
+    const confirmedNotInstalled = installedDetectionSource === 'api';
     show({
       ariaLabel: 'Instalar TOC',
-      text: 'Instala a app TOC no teu telemóvel',
-      action: 'Instalar',
+      text: confirmedNotInstalled
+        ? 'A app TOC não está instalada. Instala a versão mais recente no teu telemóvel.'
+        : 'Abre a app TOC; se foi removida, instala a versão mais recente.',
+      action: confirmedNotInstalled ? 'Instalar' : 'Abrir / instalar',
       onAction: (btn, copy) => {
+        if (!confirmedNotInstalled) {
+          try { window.location.href = ANDROID_OPEN_URL; } catch (e) {}
+          return;
+        }
         const link = document.createElement('a');
         link.href = APK_URL;
         link.download = 'Toc.apk';
@@ -386,11 +416,17 @@
     if (manualTimer) { clearTimeout(manualTimer); manualTimer = null; }
   }
 
-  /* Deteção real: a API manda. Lista vazia = NÃO instalada (limpa cache antiga).
-     Só quando a API não existe/falha é que se usa a última confirmação (TTL curto). */
+  /* Deteção real: lista vazia = não instalada. No Android, se a API não consegue
+     confirmar, não reutiliza a marca antiga: mostra a opção de instalar. */
   function detectInstalledKind() {
     return new Promise((resolve) => {
       let settled = false, timer = null;
+      function fallbackKind() {
+        /* No Android a cache não prova que o APK continua instalado: pode ter
+           sido removido desde a última visita. Em caso de dúvida, pede instalação. */
+        if (isAndroid) { clearInstalled(); return null; }
+        return readInstalled();
+      }
       function done(kind, source) {
         if (settled) return;
         settled = true;
@@ -398,10 +434,10 @@
         resolve({ kind: kind === 'native' || kind === 'pwa' ? kind : null, source: source || 'none' });
       }
       if (typeof navigator.getInstalledRelatedApps !== 'function') {
-        done(readInstalled(), 'cache');
+        done(fallbackKind(), 'fallback');
         return;
       }
-      timer = setTimeout(() => done(readInstalled(), 'cache'), 2000);
+      timer = setTimeout(() => done(fallbackKind(), 'timeout'), 2000);
       try {
         Promise.resolve(navigator.getInstalledRelatedApps()).then((apps) => {
           const list = Array.isArray(apps) ? apps : [];
@@ -418,9 +454,9 @@
           if (!kind) kind = 'pwa';
           markInstalled(kind);
           done(kind, 'api');
-        }).catch(() => done(readInstalled(), 'cache'));
+        }).catch(() => done(fallbackKind(), 'error'));
       } catch (e) {
-        done(readInstalled(), 'cache');
+        done(fallbackKind(), 'error');
       }
     });
   }
@@ -432,19 +468,38 @@
     manualTimer = setTimeout(fn, Math.max(0, delay - (Date.now() - startedAt)));
   }
 
-  function applyDetected(kind) {
-    if (kind === installedKind) return;
+  function applyDetected(kind, source) {
+    const previousKind = installedKind;
+    if (kind === installedKind && source === installedDetectionSource) {
+      if (webReleaseNoticeActive && webReleaseDownloadStarted && installedKind === 'native') {
+        switchWebReleaseBannerToOpenApp();
+      }
+      return;
+    }
     installedKind = kind || null;
+    installedDetectionSource = source || 'none';
     clearManualTimer();
     hide();
-    if (installedKind) { showInstalledSuggestion(); return; }
-    if (isAndroid) { scheduleAfter(showAndroidApkInstall, 1800); return; }
-    if (deferredPrompt) { showDeferredInstallPrompt(); return; }
-    if (isIOS && isSafari) {
-      scheduleAfter(() => showManualInstall('Instala o TOC: toca em Partilhar e em "Adicionar ao ecrã principal".'), 2500);
-    } else {
-      scheduleAfter(() => showManualInstall('Instala o TOC: abre o menu do browser e escolhe "Instalar app" ou "Adicionar ao ecrã principal".'), 3000);
+    if (webReleaseNoticeActive && installedKind === 'native' && previousKind !== 'native') {
+      switchWebReleaseBannerToOpenApp();
     }
+    showCurrentInstallState();
+  }
+
+  function switchWebReleaseBannerToOpenApp() {
+    const el = document.getElementById('toc-update-banner');
+    if (!el) return;
+    const copy = el.querySelector('.app-update-banner-text');
+    if (copy) copy.textContent = 'A app TOC está instalada — usa a app no teu telemóvel.';
+    const oldButton = el.querySelector('.app-update-banner-button');
+    if (!oldButton) return;
+    const button = oldButton.cloneNode(true);
+    button.textContent = 'Abrir app';
+    button.disabled = false;
+    button.addEventListener('click', () => {
+      try { window.location.href = ANDROID_OPEN_URL; } catch (e) {}
+    });
+    oldButton.replaceWith(button);
   }
 
   let detecting = false, lastDetectAt = 0;
@@ -452,11 +507,66 @@
     if (detecting) return;
     if (!window.matchMedia('(max-width: 720px)').matches) return;
     detecting = true;
-    detectInstalledKind().then((r) => {
+    const pending = initialDetectionPromise || detectInstalledKind();
+    initialDetectionPromise = null;
+    pending.then((r) => {
       detecting = false;
       lastDetectAt = Date.now();
       detectedOnce = true;
-      applyDetected(r.kind);
+      applyDetected(r.kind, r.source);
+    });
+  }
+
+  function initWebAndroidReleaseNotice() {
+    if (!isAndroid) return;
+    const detectionPromise = detectInstalledKind();
+    initialDetectionPromise = detectionPromise;
+    refreshDetection();
+    Promise.all([fetchLatestVersion().catch(() => null), detectionPromise]).then(([latest, detection]) => {
+      if (!latest) return;
+      const releaseId = (latest.code ? latest.code + '|' : '') + (latest.name || '');
+      if (!releaseId) return;
+      try { if (localStorage.getItem(WEB_RELEASE_NOTICE_KEY) === releaseId) return; } catch (e) {}
+
+      const hasNativeApp = detection && detection.kind === 'native';
+      const hasWebApp = detection && detection.kind === 'pwa';
+      const confirmedNotInstalled = detection && detection.source === 'api' && !detection.kind;
+      const versionTxt = latest.name ? ' v' + latest.name : '';
+      const text = hasNativeApp
+        ? 'Foi publicada uma atualização da TOC' + versionTxt + '. Já tens a app instalada — descarrega e instala a atualização por cima.'
+        : hasWebApp
+          ? 'Foi publicada a versão Android' + versionTxt + '. Já tens a TOC instalada como app Web — abre-a no ecrã principal para a usar.'
+          : confirmedNotInstalled
+            ? 'Foi publicada uma atualização da TOC' + versionTxt + '. A app não está instalada — instala-a para usar a versão mais recente.'
+            : 'Foi publicada uma atualização da TOC' + versionTxt + '. Abre a app; se foi removida, instala a versão mais recente.';
+      webReleaseNoticeActive = true;
+      hide();
+      const shown = showUpdateBanner({
+        id: 'web-android-' + releaseId,
+        title: 'Atualização da TOC',
+        text: text,
+        action: hasNativeApp ? 'Atualizar app' : hasWebApp ? 'Recarregar site' : confirmedNotInstalled ? 'Instalar app' : 'Abrir / instalar',
+        onAction: (btn, copy) => {
+          if (hasWebApp) { try { location.reload(); } catch (e) {} return; }
+          if (confirmedNotInstalled || hasNativeApp) {
+            if (hasNativeApp) webReleaseDownloadStarted = true;
+            downloadApk(latest.apkUrl, btn, copy);
+            return;
+          }
+          try { window.location.href = ANDROID_OPEN_URL; } catch (e) {}
+        },
+        onClose: () => {
+          webReleaseNoticeActive = false;
+          showCurrentInstallState();
+        }
+      });
+      if (shown) {
+        try { localStorage.setItem(WEB_RELEASE_NOTICE_KEY, releaseId); } catch (e) {}
+      } else {
+        webReleaseNoticeActive = false;
+      }
+    }).catch(() => {}).finally(() => {
+      if (!webReleaseNoticeActive) showCurrentInstallState();
     });
   }
   function revalidate() {
@@ -465,7 +575,8 @@
     refreshDetection();
   }
 
-  refreshDetection();
+  if (isAndroid) initWebAndroidReleaseNotice();
+  else refreshDetection();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) revalidate(); });
   window.addEventListener('pageshow', revalidate);
   window.addEventListener('focus', revalidate);
