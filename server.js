@@ -896,8 +896,8 @@ async function handleApi(req, res, url, p) {
     /* CATÁLOGO PRÓPRIO: só toca o que está na biblioteca local. */
     if (original && (isDirectLicensed(original) || isAudioUrl(original) ||
         original.startsWith('/catalog/audio/') || original.startsWith('/audio/'))) return ok(original);
-    /* YouTube: o APK precisa de áudio DIRETO (toca no <audio> e continua em 2º plano
-       com o foreground service; o iframe do YouTube pausa ao minimizar). */
+    /* YouTube no APK: devolve um stream de áudio direto para o player do serviço Android;
+       o iframe oficial permanece apenas no caminho do browser. */
     const isYt = /youtube\.com|youtu\.be/i.test(original);
     if (isYt) {
       const vid = ytIdFromUrl(original);

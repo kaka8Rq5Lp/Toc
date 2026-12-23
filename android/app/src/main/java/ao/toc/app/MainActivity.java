@@ -1,6 +1,5 @@
 package ao.toc.app;
 
-import android.content.Intent;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
@@ -48,11 +47,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        /* activity destruída = WebView destruída = sem música: limpa o serviço
-           para não ficar notificação/foreground service órfão */
-        try {
-            stopService(new Intent(this, MediaPlaybackService.class));
-        } catch (Exception ignored) {}
+        /* A Activity pode ser destruída enquanto o player nativo continua em segundo plano. */
         super.onDestroy();
     }
 }

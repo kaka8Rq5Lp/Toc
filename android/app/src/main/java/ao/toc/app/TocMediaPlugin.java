@@ -4,10 +4,10 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.util.Base64;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.webkit.ValueCallback;
 
 import com.getcapacitor.Bridge;
 import com.getcapacitor.Plugin;
@@ -15,20 +15,23 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import org.json.JSONObject;
+import com.getcapacitor.JSObject;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Ponte entre o player-bridge (JS) e o MediaPlaybackService.
  *
- * JS → nativo:  TocMedia.update({ title, artist, playing, position })
- *   playing=true  → arranca o serviço em primeiro plano (música continua ao minimizar)
- *   playing=false → para o serviço (pausa = sem serviço, sem notificação órfã)
- * nativo → JS:   botões da notificação / fones / lockscreen → window.__tocMedia.*
+ * JS → nativo: metadados, URL/fonte, posição e ficheiros locais → player no serviço.
+ * Nativo → JS: estado/posição do player e comandos de fila que continuam no motor JS.
  */
 @CapacitorPlugin(name = "TocMedia")
 public class TocMediaPlugin extends Plugin {
 
     private static TocMediaPlugin instance;
+    private static final Map<String, FileOutputStream> localWrites = new HashMap<>();
 
     @Override
     public void load() {
@@ -99,48 +102,116 @@ public class TocMediaPlugin extends Plugin {
         }
     }
 
-    /** Callback da sonda do watchdog nativo: player está em pausa? */
-    interface StateCallback {
-        void onState(boolean paused);
+    /** Entrega uma fonte reproduzível ao player nativo, que continua vivo sem a WebView. */
+    @PluginMethod
+    public void play(PluginCall call) {
+        Context ctx = getContext();
+        String uri = call.getString("uri", "");
+        if (ctx == null || uri == null || uri.length() == 0) { call.reject("TocMedia: fonte vazia"); return; }
+        String title = call.getString("title", "TOC");
+        String artist = call.getString("artist", "");
+        long position = Math.max(0L, call.getLong("position", 0L));
+        MediaPlaybackService.userWantsPlay = true;
+        MediaPlaybackService.lastTitle = title;
+        MediaPlaybackService.lastArtist = artist;
+        MediaPlaybackService.lastPosition = position;
+        Intent i = new Intent(ctx, MediaPlaybackService.class);
+        i.setAction(MediaPlaybackService.ACTION_UPDATE);
+        i.putExtra("title", title);
+        i.putExtra("artist", artist);
+        i.putExtra("position", position);
+        i.putExtra("userWantsPlay", true);
+        i.putExtra("mediaUrl", uri);
+        try {
+            if (!MediaPlaybackService.isRunning() && Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
     }
 
-    /**
-     * Watchdog nativo (serviço Android, Handler a cada 3s): pergunta ao player
-     * o estado real via window.__tocMedia.state(). Quem vigia é o nativo.
-     */
-    static void queryPaused(final StateCallback cb) {
-        final TocMediaPlugin p = instance;
-        if (p == null || cb == null) return;
+    @PluginMethod
+    public void pause(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
+        try { ctx.startService(new Intent(ctx, MediaPlaybackService.class).setAction(MediaPlaybackService.ACTION_PAUSE)); call.resolve(); }
+        catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void seek(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
+        Intent i = new Intent(ctx, MediaPlaybackService.class).setAction("ao.toc.app.action.SEEK");
+        i.putExtra("position", Math.max(0L, call.getLong("position", 0L)));
+        try { ctx.startService(i); call.resolve(); } catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void getState(PluginCall call) {
+        JSObject state = new JSObject();
+        state.put("position", MediaPlaybackService.playerPosition);
+        state.put("duration", MediaPlaybackService.playerDuration);
+        state.put("playing", MediaPlaybackService.playerIsPlaying);
+        state.put("ready", MediaPlaybackService.playerIsReady);
+        state.put("userWantsPlay", MediaPlaybackService.userWantsPlay);
+        state.put("failed", MediaPlaybackService.playerFailed);
+        call.resolve(state);
+    }
+
+    /** Recebe ficheiros locais do IndexedDB por blocos e grava-os em storage privado Android. */
+    @PluginMethod
+    public synchronized void writeLocalChunk(PluginCall call) {
+        Context ctx = getContext();
+        String lid = call.getString("lid", "");
+        String chunk = call.getString("chunk", "");
+        boolean first = call.getBoolean("first", false);
+        boolean last = call.getBoolean("last", false);
+        if (ctx == null || lid == null || !lid.matches("[A-Za-z0-9_-]{1,100}")) { call.reject("TocMedia: lid inválido"); return; }
         try {
-            new Handler(Looper.getMainLooper()).post(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        Bridge b = p.getBridge();
-                        if (b == null || b.getWebView() == null) return;
-                        b.getWebView().evaluateJavascript(
-                            "(window.__tocMedia&&window.__tocMedia.state)?window.__tocMedia.state():null",
-                            new ValueCallback<String>() {
-                                @Override
-                                public void onReceiveValue(String value) {
-                                    boolean paused = true;
-                                    try {
-                                        if (value != null && !"null".equals(value) && !"undefined".equals(value)) {
-                                            String raw = value;
-                                            if (raw.length() > 1 && raw.startsWith("\"") && raw.endsWith("\"")) {
-                                                raw = new JSONObject("{\"v\":" + raw + "}").getString("v");
-                                            }
-                                            JSONObject o = new JSONObject(raw);
-                                            paused = o.optBoolean("paused", true);
-                                        }
-                                    } catch (Exception ignored) {}
-                                    try { cb.onState(paused); } catch (Exception ignored) {}
-                                }
-                            });
-                    } catch (Exception ignored) {}
-                }
-            });
-        } catch (Exception ignored) {}
+            File dir = new File(ctx.getFilesDir(), "toc-audio");
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("não foi possível criar pasta de áudio");
+            File file = new File(dir, lid + ".audio");
+            FileOutputStream out = localWrites.get(lid);
+            if (first) {
+                if (out != null) try { out.close(); } catch (Exception ignored) {}
+                out = new FileOutputStream(file, false);
+                localWrites.put(lid, out);
+            }
+            if (out == null) throw new Exception("bloco inicial em falta");
+            byte[] bytes = Base64.decode(chunk, Base64.DEFAULT);
+            out.write(bytes);
+            if (last) { out.flush(); out.close(); localWrites.remove(lid); }
+            JSObject result = new JSObject();
+            if (last) result.put("uri", file.getAbsolutePath());
+            call.resolve(result);
+        } catch (Exception e) { localWrites.remove(lid); call.reject("TocMedia: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void deleteLocal(PluginCall call) {
+        Context ctx = getContext();
+        String lid = call.getString("lid", "");
+        if (ctx == null || lid == null || !lid.matches("[A-Za-z0-9_-]{1,100}")) { call.reject("TocMedia: lid inválido"); return; }
+        try {
+            FileOutputStream out = localWrites.remove(lid);
+            if (out != null) try { out.close(); } catch (Exception ignored) {}
+            new File(new File(ctx.getFilesDir(), "toc-audio"), lid + ".audio").delete();
+            call.resolve();
+        }
+        catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
+    }
+
+    static void emitPlaybackState(long position, long duration, boolean playing, boolean ready, boolean userWantsPlay, boolean failed) {
+        TocMediaPlugin p = instance;
+        if (p == null) return;
+        JSObject state = new JSObject();
+        state.put("position", position);
+        state.put("duration", duration);
+        state.put("playing", playing);
+        state.put("ready", ready);
+        state.put("userWantsPlay", userWantsPlay);
+        state.put("failed", failed);
+        try { p.notifyListeners("nativePlaybackState", state); } catch (Exception ignored) {}
     }
 
     /** Botão pressionado no nativo (notificação/fones/lockscreen) → JS do player. */
@@ -174,6 +245,10 @@ public class TocMediaPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        synchronized (this) {
+            for (FileOutputStream out : localWrites.values()) try { out.close(); } catch (Exception ignored) {}
+            localWrites.clear();
+        }
         if (instance == this) instance = null;
         super.handleOnDestroy();
     }

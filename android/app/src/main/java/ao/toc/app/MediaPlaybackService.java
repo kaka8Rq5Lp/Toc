@@ -9,6 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.MediaMetadata;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
@@ -19,16 +22,14 @@ import android.os.Looper;
 import android.os.PowerManager;
 
 /**
- * Primeiro plano virtual permanente (adaptador Android).
+ * Player Android em primeiro plano: o MediaPlayer vive aqui, independente da WebView.
  *
  * Estado central único e partilhado com o JS: userWantsPlay. Só o botão
  * play/pause do utilizador o muda. onPause/onStop/minimizar NÃO pausam a
  * música nem mudam estado: só garantem este foreground service mediaPlayback
- * ligado, wake lock agarrado e MediaSession em playing se userWantsPlay=true.
+ * ligado e a sessão/notificação refletem o estado do MediaPlayer.
  *
- * Watchdog nativo (Handler a cada 3s): pergunta o estado do player ao WebView
- * (window.__tocMedia.state()). Se estiver pausado, userWantsPlay=true e a app
- * estiver escondida, manda play outra vez. Se userWantsPlay=false, não mexe.
+ * O watchdog atualiza o estado da sessão a partir do MediaPlayer nativo.
  */
 public class MediaPlaybackService extends Service {
     static final String ACTION_UPDATE = "ao.toc.app.action.UPDATE";
@@ -49,14 +50,33 @@ public class MediaPlaybackService extends Service {
     static volatile String lastArtist = "";
     static volatile long lastPosition = 0L;
     static volatile boolean running = false;
+    static volatile long playerPosition = 0L;
+    static volatile long playerDuration = 0L;
+    static volatile boolean playerIsPlaying = false;
+    static volatile boolean playerIsReady = false;
+    static volatile boolean playerFailed = false;
 
     private MediaSession session;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private boolean isForeground = false;
+    private boolean lastNotifiedPlaying = false;
     private String title = "TOC";
     private String artist = "";
     private long positionMs = 0L;
+    private MediaPlayer player;
+    private AudioManager audioManager;
+    private AudioManager.OnAudioFocusChangeListener focusListener;
+    private boolean pausedForFocus = false;
+    private boolean hasAudioFocus = false;
+    private String mediaUrl = "";
+    private final Handler positionHandler = new Handler(Looper.getMainLooper());
+    private final Runnable positionTick = new Runnable() {
+        @Override public void run() {
+            publishPlayerState();
+            positionHandler.postDelayed(this, 500L);
+        }
+    };
 
     private final Handler watchdog = new Handler(Looper.getMainLooper());
     private final Runnable watchdogTick = new Runnable() {
@@ -66,18 +86,8 @@ public class MediaPlaybackService extends Service {
                 if (userWantsPlay) {
                     /* ciclo de vida não muda estado: só garante FGS + locks + session playing */
                     goForeground();
-                    setSessionPlaying(true);
-                    /* watchdog nativo: pergunta o estado do player a cada 3s */
-                    TocMediaPlugin.queryPaused(new TocMediaPlugin.StateCallback() {
-                        @Override
-                        public void onState(boolean paused) {
-                            try {
-                                if (paused && userWantsPlay && appHidden) {
-                                    TocMediaPlugin.dispatchAction(ACTION_PLAY);
-                                }
-                            } catch (Exception ignored) {}
-                        }
-                    });
+                    /* O player vive neste serviço; não depende de executar JavaScript em segundo plano. */
+                    publishPlayerState();
                 } else {
                     setSessionPlaying(false);
                     stopSelf();
@@ -134,13 +144,28 @@ public class MediaPlaybackService extends Service {
             open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
             session.setSessionActivity(PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
             session.setCallback(new MediaSession.Callback() {
-                @Override public void onPlay() { TocMediaPlugin.dispatchAction(ACTION_PLAY); }
-                @Override public void onPause() { TocMediaPlugin.dispatchAction(ACTION_PAUSE); }
-                @Override public void onStop() { TocMediaPlugin.dispatchAction(ACTION_PAUSE); }
+                @Override public void onPlay() { resumePlayer(); }
+                @Override public void onPause() { pausePlayer(); }
+                @Override public void onStop() { pausePlayer(); }
                 @Override public void onSkipToNext() { TocMediaPlugin.dispatchAction(ACTION_NEXT); }
                 @Override public void onSkipToPrevious() { TocMediaPlugin.dispatchAction(ACTION_PREV); }
+                @Override public void onSeekTo(long pos) { seekPlayer(pos); }
             });
             session.setActive(true);
+        } catch (Exception ignored) {}
+
+        try {
+            audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+            focusListener = change -> {
+                if (change == AudioManager.AUDIOFOCUS_GAIN) {
+                    if (pausedForFocus && userWantsPlay) { pausedForFocus = false; resumePlayer(); }
+                } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    if (player != null && playerIsPlaying) { pausedForFocus = true; try { player.pause(); } catch (Exception ignored) {} playerIsPlaying = false; publishPlayerState(); }
+                } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
+                    pausedForFocus = false;
+                    pausePlayer();
+                }
+            };
         } catch (Exception ignored) {}
 
         try {
@@ -160,6 +185,7 @@ public class MediaPlaybackService extends Service {
         } catch (Exception ignored) {}
 
         watchdog.postDelayed(watchdogTick, WATCHDOG_MS);
+        positionHandler.post(positionTick);
     }
 
     @Override
@@ -172,6 +198,7 @@ public class MediaPlaybackService extends Service {
             userWantsPlay = wants;
             String t = intent.getStringExtra("title");
             String a = intent.getStringExtra("artist");
+            String uri = intent.getStringExtra("mediaUrl");
             if (t != null && t.length() > 0) title = t;
             if (a != null) artist = a;
             positionMs = intent.getLongExtra("position", 0L);
@@ -184,8 +211,17 @@ public class MediaPlaybackService extends Service {
                 stopSelf();
                 return START_NOT_STICKY;
             }
+            if (uri != null && uri.length() > 0 && (!uri.equals(mediaUrl) || playerFailed || player == null)) {
+                preparePlayer(uri, positionMs);
+            }
             goForeground();
-            setSessionPlaying(true);
+            if (playerIsReady) resumePlayer();
+            setSessionPlaying(playerIsPlaying);
+            return START_NOT_STICKY;
+        }
+
+        if ("ao.toc.app.action.SEEK".equals(action)) {
+            seekPlayer(intent.getLongExtra("position", 0L));
             return START_NOT_STICKY;
         }
 
@@ -194,11 +230,9 @@ public class MediaPlaybackService extends Service {
             boolean isPause = ACTION_PAUSE.equals(action);
             if (ACTION_PLAY.equals(action)) userWantsPlay = true;
             else if (isPause) userWantsPlay = false;
-            if (ACTION_PLAY.equals(action)) {
-                goForeground();
-                setSessionPlaying(true);
-            }
-            TocMediaPlugin.dispatchAction(action);
+            if (ACTION_PLAY.equals(action)) { resumePlayer(); }
+            else if (isPause) { pausePlayer(); }
+            else TocMediaPlugin.dispatchAction(action);
             if (isPause) {
                 /* pausa explícita = serviço para (o JS confirma via update(false)) */
                 setSessionPlaying(false);
@@ -211,6 +245,118 @@ public class MediaPlaybackService extends Service {
         /* restart pelo sistema sem estado: morre limpo (o player volta a ligar) */
         stopSelf();
         return START_NOT_STICKY;
+    }
+
+    private void preparePlayer(String uri, long startAtMs) {
+        releasePlayer();
+        mediaUrl = uri;
+        playerIsReady = false;
+        playerIsPlaying = false;
+        playerFailed = false;
+        playerPosition = Math.max(0L, startAtMs);
+        playerDuration = 0L;
+        try {
+            player = new MediaPlayer();
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build());
+            player.setOnPreparedListener(mp -> {
+                playerIsReady = true;
+                playerDuration = Math.max(0, mp.getDuration());
+                if (startAtMs > 0) mp.seekTo((int) Math.min(startAtMs, playerDuration));
+                if (userWantsPlay) resumePlayer();
+                publishPlayerState();
+            });
+            player.setOnCompletionListener(mp -> {
+                playerIsPlaying = false;
+                playerPosition = playerDuration;
+                publishPlayerState();
+                TocMediaPlugin.dispatchAction(ACTION_NEXT);
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                playerIsPlaying = false;
+                playerIsReady = false;
+                playerFailed = true;
+                userWantsPlay = false;
+                publishPlayerState();
+                return true;
+            });
+            if (uri.startsWith("file://")) player.setDataSource(android.net.Uri.parse(uri).getPath());
+            else player.setDataSource(uri);
+            player.prepareAsync();
+        } catch (Exception e) {
+            playerIsReady = false;
+            playerIsPlaying = false;
+            playerFailed = true;
+            userWantsPlay = false;
+            publishPlayerState();
+            releasePlayer();
+        }
+    }
+
+    private void resumePlayer() {
+        userWantsPlay = true;
+        goForeground();
+        try {
+            if (audioManager != null && !hasAudioFocus) {
+                int result = audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+                if (!hasAudioFocus) { publishPlayerState(); return; }
+            }
+        } catch (Exception ignored) {}
+        try { if (player != null && playerIsReady && !player.isPlaying()) player.start(); } catch (Exception ignored) {}
+        publishPlayerState();
+    }
+
+    private void pausePlayer() {
+        userWantsPlay = false;
+        try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) {}
+        playerIsPlaying = false;
+        pausedForFocus = false;
+        try { if (audioManager != null && hasAudioFocus) audioManager.abandonAudioFocus(focusListener); } catch (Exception ignored) {}
+        hasAudioFocus = false;
+        try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
+        try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
+        publishPlayerState();
+    }
+
+    private void seekPlayer(long position) {
+        long p = Math.max(0L, position);
+        try {
+            if (player != null && playerIsReady) {
+                player.seekTo((int) Math.min(p, playerDuration > 0 ? playerDuration : Integer.MAX_VALUE));
+                playerPosition = player.getCurrentPosition();
+            }
+        } catch (Exception ignored) {}
+        publishPlayerState();
+    }
+
+    private void publishPlayerState() {
+        try {
+            if (player != null && playerIsReady) {
+                playerPosition = Math.max(0L, player.getCurrentPosition());
+                playerDuration = Math.max(0L, player.getDuration());
+                playerIsPlaying = player.isPlaying();
+                positionMs = playerPosition;
+            }
+        } catch (Exception ignored) {}
+        setSessionPlaying(playerIsPlaying);
+        if (isForeground && lastNotifiedPlaying != playerIsPlaying) {
+            try {
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) nm.notify(NOTIF_ID, buildNotification());
+            } catch (Exception ignored) {}
+            lastNotifiedPlaying = playerIsPlaying;
+        }
+        TocMediaPlugin.emitPlaybackState(playerPosition, playerDuration, playerIsPlaying, playerIsReady, userWantsPlay, playerFailed);
+    }
+
+    private void releasePlayer() {
+        try { if (player != null) { player.reset(); player.release(); } } catch (Exception ignored) {}
+        player = null;
+        playerIsReady = false;
+        playerIsPlaying = false;
     }
 
     private void goForeground() {
@@ -233,6 +379,7 @@ public class MediaPlaybackService extends Service {
                 if (nm != null) nm.notify(NOTIF_ID, n);
             }
         } catch (Exception ignored) {}
+        lastNotifiedPlaying = playerIsPlaying;
     }
 
     private Notification buildNotification() {
@@ -240,9 +387,16 @@ public class MediaPlaybackService extends Service {
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openPi = PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Intent pause = new Intent(this, MediaPlaybackService.class);
-        pause.setAction(ACTION_PAUSE);
-        PendingIntent pausePi = PendingIntent.getForegroundService(this, 3, pause, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent toggle = new Intent(this, MediaPlaybackService.class);
+        toggle.setAction(playerIsPlaying ? ACTION_PAUSE : ACTION_PLAY);
+        PendingIntent togglePi = PendingIntent.getForegroundService(this, 3, toggle, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent prev = new Intent(this, MediaPlaybackService.class);
+        prev.setAction(ACTION_PREV);
+        PendingIntent prevPi = PendingIntent.getForegroundService(this, 4, prev, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent next = new Intent(this, MediaPlaybackService.class);
+        next.setAction(ACTION_NEXT);
+        PendingIntent nextPi = PendingIntent.getForegroundService(this, 5, next, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         try {
             return new Notification.Builder(this, CHANNEL_ID)
@@ -254,10 +408,13 @@ public class MediaPlaybackService extends Service {
                 .setShowWhen(false)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOnlyAlertOnce(true)
-                .addAction(android.R.drawable.ic_media_pause, "Pausar", pausePi)
+                .addAction(android.R.drawable.ic_media_previous, "Anterior", prevPi)
+                .addAction(playerIsPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                    playerIsPlaying ? "Pausar" : "Reproduzir", togglePi)
+                .addAction(android.R.drawable.ic_media_next, "Próxima", nextPi)
                 .setStyle(new Notification.MediaStyle()
                     .setMediaSession(session != null ? session.getSessionToken() : null)
-                    .setShowActionsInCompactView(0))
+                    .setShowActionsInCompactView(0, 1, 2))
                 .build();
         } catch (Exception e) {
             return new Notification.Builder(this, CHANNEL_ID)
@@ -292,9 +449,13 @@ public class MediaPlaybackService extends Service {
     public void onDestroy() {
         running = false;
         try { watchdog.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
+        try { positionHandler.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
+        releasePlayer();
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
         try { if (session != null) { session.setActive(false); session.release(); session = null; } } catch (Exception ignored) {}
+        try { if (audioManager != null && hasAudioFocus) audioManager.abandonAudioFocus(focusListener); } catch (Exception ignored) {}
+        hasAudioFocus = false;
         super.onDestroy();
     }
 

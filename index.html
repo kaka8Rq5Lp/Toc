@@ -2,33 +2,6 @@
 <html lang="pt">
 <head>
   <script>
-    /* 1º plano virtual permanente (Android, iOS e web): a página nunca se dá por
-       escondida. O player nunca recebe visibilitychange, blur, pagehide nem freeze. */
-    (function () {
-      try {
-        Object.defineProperty(document, 'hidden', { get: function () { return false; }, configurable: true });
-        Object.defineProperty(document, 'visibilityState', { get: function () { return 'visible'; }, configurable: true });
-        Object.defineProperty(document, 'hasFocus', { value: function () { return true; }, configurable: true, writable: true });
-      } catch (e) {}
-      try {
-        var stopEv = function (e) { try { e.stopImmediatePropagation(); e.stopPropagation(); } catch (x) {} };
-        var blockDoc = { visibilitychange: 1, freeze: 1, pagehide: 1 };
-        var blockWin = { visibilitychange: 1, freeze: 1, pagehide: 1, blur: 1 };
-        ['visibilitychange', 'freeze', 'pagehide'].forEach(function (tp) {
-          window.addEventListener(tp, stopEv, true);
-          document.addEventListener(tp, stopEv, true);
-        });
-        window.addEventListener('blur', function (e) { if (e.target === window || e.target === document) stopEv(e); }, true);
-        var origAdd = EventTarget.prototype.addEventListener;
-        EventTarget.prototype.addEventListener = function (type, fn, opt) {
-          if (this === document && blockDoc[type]) return;
-          if (this === window && blockWin[type]) return;
-          return origAdd.call(this, type, fn, opt);
-        };
-      } catch (e) {}
-    })();
-  </script>
-  <script>
     /* App nativa (Capacitor): os ficheiros do site vão dentro do APK (www/),
        a API e o YouTube continuam no Render. No browser nada disto se aplica. */
     (function () {

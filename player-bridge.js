@@ -210,9 +210,110 @@
       },
       stop: function () {
         try { adapter.stop(snapshot()); } catch (e) {}
+      },
+      seek: function (sec) {
+        if (adapter.name === 'android') {
+          try {
+            var plug = tocPlugin();
+            if (plug && plug.seek) plug.seek({ position: Math.max(0, Math.round((sec || 0) * 1000)) }).catch(function () {});
+          } catch (e) {}
+          return true;
+        }
+        return false;
       }
     };
   })();
+  var nativeAndroid = TOCForeground.platform === 'android';
+  var nativeState = { active: false, ready: false, playing: false, position: 0, duration: 0, failed: false };
+  var nativeLocalUris = {};
+  function nativePlugin() {
+    try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia; } catch (e) { return null; }
+  }
+  function nativeUriForWebUrl(src) {
+    src = String(src || '');
+    try {
+      var u = new URL(src, location.href);
+      if ((u.protocol === 'capacitor:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1') && API_BASE) {
+        return api(u.pathname + u.search);
+      }
+      return u.href;
+    } catch (e) { return api(src) || src; }
+  }
+  function nativePlayCurrent() {
+    var plug = nativePlugin();
+    if (!plug || !plug.play) return Promise.reject(new Error('Player Android indisponível'));
+    var src = SND.currentSrc || SND.src || '';
+    var lid = currentKey && currentKey.indexOf('L:') === 0 ? currentKey.slice(2) : '';
+    var sourcePromise;
+    if (lid) {
+      sourcePromise = nativeLocalUris[lid] ? Promise.resolve(nativeLocalUris[lid]) : idbGet(lid).then(function (rec) {
+        if (!rec || !rec.blob) throw new Error('Ficheiro local indisponível');
+        return rec.blob.arrayBuffer().then(function (buffer) {
+          var chunkSize = 196608, offset = 0, uri = '';
+          function sendNext() {
+            if (offset >= buffer.byteLength) return Promise.resolve(uri);
+            var end = Math.min(buffer.byteLength, offset + chunkSize);
+            var bytes = new Uint8Array(buffer, offset, end - offset), binary = '';
+            for (var i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 0x8000)));
+            var payload = { lid: lid, chunk: btoa(binary), first: offset === 0, last: end === buffer.byteLength };
+            offset = end;
+            return plug.writeLocalChunk(payload).then(function (result) { if (result && result.uri) uri = result.uri; return sendNext(); });
+          }
+          return sendNext().then(function (path) { nativeLocalUris[lid] = path; return path; });
+        });
+      });
+    } else {
+      sourcePromise = Promise.resolve(nativeUriForWebUrl(src));
+    }
+    return sourcePromise.then(function (uri) {
+      if (!uri) throw new Error('Fonte de áudio vazia');
+      nativeState.active = true;
+      nativeState.failed = false;
+      return plug.play({ uri: uri, title: (now && now.title) || 'TOC', artist: (now && now.artist) || '', position: Math.round(nativeState.position * 1000) });
+    }).catch(function (err) {
+      nativeState.active = false;
+      toast('Não foi possível iniciar áudio Android');
+      throw err;
+    });
+  }
+  if (nativeAndroid) {
+    try {
+      var nativePlug = nativePlugin();
+      if (nativePlug && nativePlug.addListener) nativePlug.addListener('nativePlaybackState', function (st) {
+        if (!st) return;
+        nativeState.active = true;
+        nativeState.ready = !!st.ready;
+        nativeState.playing = !!st.playing;
+        if (st.failed && !nativeState.failed) toast('Não foi possível reproduzir esta faixa no Android');
+        nativeState.failed = !!st.failed;
+        nativeState.position = Math.max(0, Number(st.position) || 0) / 1000;
+        nativeState.duration = Math.max(0, Number(st.duration) || 0) / 1000;
+        window.__tocState.cur = nativeState.position;
+        window.__tocState.dur = nativeState.duration;
+        window.__tocState.paused = !nativeState.playing;
+        if (typeof st.userWantsPlay === 'boolean' && TOCForeground.getUserWantsPlay() !== st.userWantsPlay) TOCForeground.setUserWantsPlay(st.userWantsPlay);
+        playReq = !!st.userWantsPlay;
+        try { setMsState(nativeState.playing ? 'playing' : 'paused'); } catch (eMS) {}
+        try { updateLyricIndex(); flushPendingLyrics(); paintBar(); } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  if (nativeAndroid) {
+    try {
+      SND.play = function () { return nativePlayCurrent(); };
+      SND.pause = function () {
+        var plug = nativePlugin();
+        nativeState.playing = false;
+        try { if (plug && plug.pause) plug.pause().catch(function () {}); } catch (e) {}
+      };
+      /* Estes atributos são apenas o espelho da posição real mantida pelo serviço. */
+      Object.defineProperty(SND, 'currentTime', { configurable: true, get: function () { return nativeState.position; }, set: function (v) { TOCForeground.seek(v); nativeState.position = Math.max(0, Number(v) || 0); } });
+      Object.defineProperty(SND, 'duration', { configurable: true, get: function () { return nativeState.duration; } });
+      Object.defineProperty(SND, 'paused', { configurable: true, get: function () { return !nativeState.playing; } });
+      Object.defineProperty(SND, 'ended', { configurable: true, get: function () { return nativeState.ready && nativeState.duration > 0 && nativeState.position >= nativeState.duration; } });
+      Object.defineProperty(SND, 'readyState', { configurable: true, get: function () { return nativeState.ready ? 4 : 0; } });
+    } catch (e) {}
+  }
   window.__tocSeek = function (sec) {
     try {
       if (ytOn) return ytSeek(sec);
@@ -275,6 +376,14 @@
       if (SND.src !== src) {
         try { SND.currentTime = 0; } catch (e0) {}
         SND.src = src;
+        if (nativeAndroid) {
+          nativeState.active = false;
+          nativeState.ready = false;
+          nativeState.playing = false;
+          nativeState.failed = false;
+          nativeState.position = 0;
+          nativeState.duration = 0;
+        }
       }
       currentKey = key || '';
     } catch (e) {}
@@ -363,7 +472,7 @@
 
   function setNow(title, artist, cover, local, knownDur) {
     now = { title: title || '?', artist: artist || '', cover: cover || 'toc_slogan_5.png' };
-    window.__tocNow = { title: now.title, artist: now.artist, cover: now.cover, duration: SND.duration || knownDur || 0 };
+    window.__tocNow = { title: now.title, artist: now.artist, cover: now.cover, duration: (nativeAndroid ? 0 : SND.duration) || knownDur || 0 };
     window.__tocNowLocal = !!local;
     fetchLyrics(now.title, now.artist, knownDur);
     msMeta(now.title, now.artist, now.cover);
@@ -399,6 +508,10 @@
   var pendingLyrics = null;
   function audioReadyForLyrics() {
     try {
+      if (nativeAndroid && nativeState.active) {
+        if (!nativeState.ready || !nativeState.playing || nativeState.position < 0.2) return false;
+        return true;
+      }
       if (ytOn) {
         if (ytPaused) return false;
         if ((ytCur || 0) < 0.2) return false;
@@ -660,6 +773,7 @@
   }
   function msMeta(title, artist, cover) {
     try {
+      if (nativeAndroid) return;
       if (!('mediaSession' in navigator)) return;
       var art = [];
       if (cover) {
@@ -679,6 +793,7 @@
      Com userWantsPlay=true a MediaSession fica sempre em playing. */
   function setMsState(s) {
     try {
+      if (nativeAndroid) return;
       if ('mediaSession' in navigator) {
         navigator.mediaSession.playbackState = (s === 'paused' && TOCForeground.getUserWantsPlay()) ? 'playing' : s;
       }
@@ -710,12 +825,12 @@
     });
   }
 
-  /* YouTube no APK: o iframe oficial pausa quando a app vai para 2º plano.
-     Resolve-se o áudio direto no servidor (/api/stream) e toca-se pelo <audio>,
-     que o foreground service mantém vivo. Se falhar, cai no iframe. */
+  /* YouTube no APK: resolver a faixa para uma URL de áudio e entregar essa URL
+     ao player nativo. O iframe é apenas fallback do browser, nunca do Android. */
   function wantsDirectYt() { return !!window.TOC_NATIVE; }
   function ytDirectFallback(vid, wkey, myGen) {
     if (myGen !== playGen) return;
+    if (nativeAndroid) { failPause('Não foi possível preparar áudio para segundo plano'); return; }
     ytPlay(vid, wkey, 0, !!playReq);
   }
   function playYtViaAudio(ref, vid, wkey, myGen) {
@@ -1240,7 +1355,7 @@
     var isOwnAudio = isCatalog || isDirectAudioUrl(refUrl);
     renderSheet();
     openNowPlayingView();
-    /* YouTube: no APK toca por áudio direto (<audio> + foreground service);
+    /* YouTube: no APK usa stream direto no serviço Android;
        no browser mantém o IFrame oficial visível. */
     if (ytVid) {
       if (myGen !== playGen) return;
@@ -1489,6 +1604,28 @@
       }
     } catch (e) {}
   });
+  if (nativeAndroid) {
+    /* A posição e duração reais vêm do MediaPlayer no serviço, não do elemento Audio vazio. */
+    try { setInterval(function () {
+      if (!nativeState.active) return;
+      var plug = nativePlugin();
+      if (!plug || !plug.getState) return;
+      plug.getState().then(function (st) {
+        if (!st) return;
+        nativeState.ready = !!st.ready;
+        nativeState.playing = !!st.playing;
+        if (st.failed && !nativeState.failed) toast('Não foi possível reproduzir esta faixa no Android');
+        nativeState.failed = !!st.failed;
+        nativeState.position = Math.max(0, Number(st.position) || 0) / 1000;
+        nativeState.duration = Math.max(0, Number(st.duration) || 0) / 1000;
+        if (typeof st.userWantsPlay === 'boolean') playReq = st.userWantsPlay;
+        window.__tocState.cur = nativeState.position;
+        window.__tocState.dur = nativeState.duration;
+        window.__tocState.paused = !nativeState.playing;
+        try { setMsState(nativeState.playing ? 'playing' : 'paused'); updateLyricIndex(); flushPendingLyrics(); paintBar(); } catch (e) {}
+      }).catch(function () {});
+    }, 1000); } catch (e) {}
+  }
 
   /* ---------- IndexedDB (ficheiros offline) ---------- */
   var DB = null;
@@ -2733,7 +2870,7 @@
       } catch (e0) {}
       /* ecrã de bloqueio / controlos do sistema com progresso (2º plano) */
       try {
-        if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && dur > 0) {
+        if (!nativeAndroid && 'mediaSession' in navigator && navigator.mediaSession.setPositionState && dur > 0) {
           navigator.mediaSession.setPositionState({ duration: dur, playbackRate: 1, position: Math.min(cur, dur) });
         }
       } catch (eMS) {}
@@ -4675,6 +4812,7 @@
      parou por decisão do browser, retoma — a música nunca fica morta (como uma app). */
   function bgKeepAlive() {
     try {
+      if (nativeAndroid) return;
       if (!playReq) return;
       if (ytOn) {
         if (playReq && ytPlayer && ytPlayer.playVideo) {
@@ -4771,6 +4909,9 @@
     },
     removeTrack: function (lid) {
       return idbDel(lid).then(function () {
+        if (nativeAndroid) {
+          try { var p = nativePlugin(); if (p && p.deleteLocal) p.deleteLocal({ lid: lid }).catch(function () {}); delete nativeLocalUris[lid]; } catch (eNL) {}
+        }
         lib = lib.filter(function (f) { return f.lid !== lid; });
         try { URL.revokeObjectURL(libURL[lid]); } catch (x) {}
         delete libURL[lid];
@@ -4807,7 +4948,7 @@
     };
   };
   try {
-    if ('mediaSession' in navigator) {
+    if (!nativeAndroid && 'mediaSession' in navigator) {
       navigator.mediaSession.setActionHandler('play', function () { TOCForeground.setUserWantsPlay(true); setupIOSAudioSession(); try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {} paintBar(); });
       navigator.mediaSession.setActionHandler('pause', function () { TOCForeground.setUserWantsPlay(false); try { if (ytOn) { ytPaused = true; ytPlayer.pauseVideo(); } else SND.pause(); } catch (e) {} paintBar(); });
       navigator.mediaSession.setActionHandler('previoustrack', function () { engPrev(); });
