@@ -13,20 +13,22 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 
 /**
- * Serviço em primeiro plano (foregroundServiceType = mediaPlayback).
+ * Primeiro plano virtual permanente (adaptador Android).
  *
- * Sem um serviço destes, o Android mete a app em "cached" assim que o utilizador
- * minimiza, congela o processo (cached app freezer) e o áudio da WebView morre.
- * Com o serviço a app fica em foreground: o processo continua, os timers JS do
- * player (bgKeepAlive) continuam e a música toca até o utilizador mandar parar.
+ * Estado central único e partilhado com o JS: userWantsPlay. Só o botão
+ * play/pause do utilizador o muda. onPause/onStop/minimizar NÃO pausam a
+ * música nem mudam estado: só garantem este foreground service mediaPlayback
+ * ligado, wake lock agarrado e MediaSession em playing se userWantsPlay=true.
  *
- * Vive só enquanto a faixa toca — o player-bridge chama o plugin TocMedia com
- * playing=true/false e o serviço arranca/para. Leva wake lock + wifi lock para
- * o stream não adormecer com o ecrã apagado.
+ * Watchdog nativo (Handler a cada 3s): pergunta o estado do player ao WebView
+ * (window.__tocMedia.state()). Se estiver pausado, userWantsPlay=true e a app
+ * estiver escondida, manda play outra vez. Se userWantsPlay=false, não mexe.
  */
 public class MediaPlaybackService extends Service {
     static final String ACTION_UPDATE = "ao.toc.app.action.UPDATE";
@@ -37,6 +39,16 @@ public class MediaPlaybackService extends Service {
 
     private static final String CHANNEL_ID = "toc_media";
     private static final int NOTIF_ID = 7331;
+    private static final long WATCHDOG_MS = 3000L;
+
+    /* Estado central único (JS -> plugin -> serviço). O serviço nunca o muda
+       por minimizar, trocar de tarefa ou bloquear o ecrã. */
+    static volatile boolean userWantsPlay = false;
+    static volatile boolean appHidden = false;
+    static volatile String lastTitle = "TOC";
+    static volatile String lastArtist = "";
+    static volatile long lastPosition = 0L;
+    static volatile boolean running = false;
 
     private MediaSession session;
     private PowerManager.WakeLock wakeLock;
@@ -46,9 +58,60 @@ public class MediaPlaybackService extends Service {
     private String artist = "";
     private long positionMs = 0L;
 
+    private final Handler watchdog = new Handler(Looper.getMainLooper());
+    private final Runnable watchdogTick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                if (userWantsPlay) {
+                    /* ciclo de vida não muda estado: só garante FGS + locks + session playing */
+                    goForeground();
+                    setSessionPlaying(true);
+                    /* watchdog nativo: pergunta o estado do player a cada 3s */
+                    TocMediaPlugin.queryPaused(new TocMediaPlugin.StateCallback() {
+                        @Override
+                        public void onState(boolean paused) {
+                            try {
+                                if (paused && userWantsPlay && appHidden) {
+                                    TocMediaPlugin.dispatchAction(ACTION_PLAY);
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    });
+                }
+            } catch (Exception ignored) {}
+            watchdog.postDelayed(this, WATCHDOG_MS);
+        }
+    };
+
+    static boolean isRunning() {
+        return running;
+    }
+
+    /* app escondida/minimizada: NÃO muda userWantsPlay nem pausa nada; só garante serviço */
+    static void setAppHidden(Context ctx, boolean hidden) {
+        appHidden = hidden;
+        if (hidden) ensureForeground(ctx);
+    }
+
+    /* garante foreground service mediaPlayback + locks + MediaSession playing se userWantsPlay */
+    static void ensureForeground(Context ctx) {
+        if (ctx == null || !userWantsPlay) return;
+        try {
+            Intent i = new Intent(ctx, MediaPlaybackService.class);
+            i.setAction(ACTION_UPDATE);
+            i.putExtra("title", lastTitle);
+            i.putExtra("artist", lastArtist);
+            i.putExtra("position", lastPosition);
+            if (!running && Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        running = true;
 
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
@@ -91,6 +154,8 @@ public class MediaPlaybackService extends Service {
                 wifiLock.setReferenceCounted(false);
             }
         } catch (Exception ignored) {}
+
+        watchdog.postDelayed(watchdogTick, WATCHDOG_MS);
     }
 
     @Override
@@ -98,12 +163,16 @@ public class MediaPlaybackService extends Service {
         String action = intent != null ? intent.getAction() : null;
 
         if (ACTION_UPDATE.equals(action)) {
-            /* estado vindo do player-bridge: nova faixa a tocar */
+            /* estado vindo do player-bridge: player a tocar com userWantsPlay=true */
+            userWantsPlay = true;
             String t = intent.getStringExtra("title");
             String a = intent.getStringExtra("artist");
             if (t != null && t.length() > 0) title = t;
             if (a != null) artist = a;
             positionMs = intent.getLongExtra("position", 0L);
+            lastTitle = title;
+            lastArtist = artist;
+            lastPosition = positionMs;
             goForeground();
             setSessionPlaying(true);
             return START_NOT_STICKY;
@@ -111,6 +180,8 @@ public class MediaPlaybackService extends Service {
 
         if (action != null) {
             /* botões: notificação / lockscreen / fones → player no WebView */
+            if (ACTION_PLAY.equals(action)) userWantsPlay = true;
+            else if (ACTION_PAUSE.equals(action)) userWantsPlay = false;
             goForeground();
             TocMediaPlugin.dispatchAction(action);
             return START_NOT_STICKY;
@@ -198,6 +269,8 @@ public class MediaPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
+        try { watchdog.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
         try { if (session != null) { session.setActive(false); session.release(); session = null; } } catch (Exception ignored) {}

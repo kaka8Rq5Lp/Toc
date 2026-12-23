@@ -7,12 +7,15 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.ValueCallback;
 
 import com.getcapacitor.Bridge;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONObject;
 
 /**
  * Ponte entre o player-bridge (JS) e o MediaPlaybackService.
@@ -56,32 +59,87 @@ public class TocMediaPlugin extends Plugin {
 
         String title = call.getString("title", "TOC");
         String artist = call.getString("artist", "");
+        if (title == null) title = "TOC";
+        if (artist == null) artist = "";
         Boolean playingObj = call.getBoolean("playing");
-        boolean playing = playingObj != null && playingObj;
+        Boolean wantsObj = call.getBoolean("userWantsPlay");
+        /* estado central único: userWantsPlay (fallback para playing) */
+        boolean playing = wantsObj != null ? wantsObj : (playingObj != null && playingObj);
         Double posObj = call.getDouble("position");
         long position = posObj != null ? (long) (posObj.doubleValue()) : 0L;
+        position = Math.max(0L, position);
+
+        /* partilha o estado central com o serviço (watchdog nativo lê daqui) */
+        MediaPlaybackService.userWantsPlay = playing;
+        MediaPlaybackService.lastTitle = title;
+        MediaPlaybackService.lastArtist = artist;
+        MediaPlaybackService.lastPosition = position;
 
         Intent i = new Intent(ctx, MediaPlaybackService.class);
         i.setAction(MediaPlaybackService.ACTION_UPDATE);
-        i.putExtra("title", title != null ? title : "TOC");
-        i.putExtra("artist", artist != null ? artist : "");
-        i.putExtra("position", Math.max(0L, position));
+        i.putExtra("title", title);
+        i.putExtra("artist", artist);
+        i.putExtra("position", position);
 
         try {
             if (playing) {
-                if (Build.VERSION.SDK_INT >= 26) {
+                if (!MediaPlaybackService.isRunning() && Build.VERSION.SDK_INT >= 26) {
                     ctx.startForegroundService(i);
                 } else {
                     ctx.startService(i);
                 }
             } else {
-                /* pausa/stop: serviço não é preciso — sem freeze, sem notificação */
+                /* pausa do utilizador = só aqui o serviço para */
                 ctx.stopService(i);
             }
             call.resolve();
         } catch (Exception e) {
             call.reject("TocMedia: " + e.getMessage());
         }
+    }
+
+    /** Callback da sonda do watchdog nativo: player está em pausa? */
+    interface StateCallback {
+        void onState(boolean paused);
+    }
+
+    /**
+     * Watchdog nativo (serviço Android, Handler a cada 3s): pergunta ao player
+     * o estado real via window.__tocMedia.state(). Quem vigia é o nativo.
+     */
+    static void queryPaused(final StateCallback cb) {
+        final TocMediaPlugin p = instance;
+        if (p == null || cb == null) return;
+        try {
+            new Handler(Looper.getMainLooper()).post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Bridge b = p.getBridge();
+                        if (b == null || b.getWebView() == null) return;
+                        b.getWebView().evaluateJavascript(
+                            "(window.__tocMedia&&window.__tocMedia.state)?window.__tocMedia.state():null",
+                            new ValueCallback<String>() {
+                                @Override
+                                public void onReceiveValue(String value) {
+                                    boolean paused = true;
+                                    try {
+                                        if (value != null && !"null".equals(value) && !"undefined".equals(value)) {
+                                            String raw = value;
+                                            if (raw.length() > 1 && raw.startsWith("\"") && raw.endsWith("\"")) {
+                                                raw = new JSONObject("{\"v\":" + raw + "}").getString("v");
+                                            }
+                                            JSONObject o = new JSONObject(raw);
+                                            paused = o.optBoolean("paused", true);
+                                        }
+                                    } catch (Exception ignored) {}
+                                    try { cb.onState(paused); } catch (Exception ignored) {}
+                                }
+                            });
+                    } catch (Exception ignored) {}
+                }
+            });
+        } catch (Exception ignored) {}
     }
 
     /** Botão pressionado no nativo (notificação/fones/lockscreen) → JS do player. */

@@ -123,6 +123,96 @@
   window.__tocState = { cur: 0, dur: 0, paused: true };
   window.__tocNow = { title: 'TOC', artist: 'Pronto a tocar', cover: '' };
   window.__tocNowLocal = false;
+  /* ================= NÚCLEO COMUM: primeiro plano virtual permanente =================
+     Estado central único e partilhado: userWantsPlay. Só o botão play/pause do
+     utilizador (ou o botão nativo/lockscreen, que é o mesmo gesto) o muda.
+     Nenhuma plataforma pausa a música por minimizar, trocar de tarefa/separador
+     ou bloquear o ecrã. Cada plataforma tem um adaptador: Android implementado
+     nesta tarefa; iOS fica com a estrutura pronta (sem implementação); web usa
+     o shim de página + keepalive. */
+  var TOCForeground = (function () {
+    var userWantsPlay = false;
+    var _plat = 'web';
+    try {
+      if (window.TOC_NATIVE) _plat = (window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform()) || 'android';
+    } catch (e) {}
+    function tocPlugin() {
+      try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia; } catch (e) { return null; }
+    }
+    /* --- adaptador iOS: estrutura preparada (implementação fica para depois) --- */
+    var iosAdapter = {
+      name: 'ios',
+      /* TODO iOS: AVAudioSession playback + MPNowPlayingInfoCenter + comandos remotos */
+      sync: function (st) {},
+      ensure: function (st) {},
+      stop: function (st) {}
+    };
+    /* --- adaptador web: sem serviço nativo; shim de página + keepalive mantêm a música --- */
+    var webAdapter = {
+      name: 'web',
+      sync: function (st) {},
+      ensure: function (st) {},
+      stop: function (st) {}
+    };
+    /* --- adaptador Android: foreground service mediaPlayback + wake/wifi lock + MediaSession --- */
+    var androidAdapter = {
+      name: 'android',
+      sync: function (st) {
+        var plug = tocPlugin();
+        if (!plug || !plug.update) return;
+        try {
+          plug.update({
+            title: (st && st.title) || 'TOC',
+            artist: (st && st.artist) || '',
+            playing: !!(st && st.userWantsPlay),
+            userWantsPlay: !!(st && st.userWantsPlay),
+            position: Math.round((st && st.position) || 0)
+          }).catch(function () {});
+        } catch (e) {}
+      },
+      ensure: function (st) { androidAdapter.sync(st); },
+      stop: function (st) { androidAdapter.sync(st); }
+    };
+    var adapter = _plat === 'ios' ? iosAdapter : (_plat === 'android' ? androidAdapter : webAdapter);
+    var _lastKey = '';
+    function snapshot() {
+      var pos = 0;
+      try { pos = (nowCur() || 0) * 1000; } catch (e) {}
+      return {
+        userWantsPlay: userWantsPlay,
+        title: (now && now.title) || 'TOC',
+        artist: (now && now.artist) || '',
+        position: pos || 0
+      };
+    }
+    function push(force) {
+      var st = snapshot();
+      var key = (st.userWantsPlay ? '1' : '0') + '|' + st.title + '|' + st.artist;
+      if (!force && key === _lastKey) return;
+      _lastKey = key;
+      try { adapter.sync(st); } catch (e) {}
+    }
+    return {
+      platform: adapter.name,
+      getUserWantsPlay: function () { return userWantsPlay; },
+      /* única entrada que muda o estado central — só play/pause do utilizador */
+      setUserWantsPlay: function (v) {
+        userWantsPlay = !!v;
+        try { playReq = userWantsPlay; } catch (e) {}
+        push(true);
+        return userWantsPlay;
+      },
+      /* nova faixa/metadados: reenvia o estado sem mudar userWantsPlay */
+      sync: function (force) { push(!!force); },
+      /* ciclo de vida: garante FGS/wake lock/MediaSession sem mudar o estado */
+      ensure: function () {
+        try { adapter.ensure(snapshot()); } catch (e) {}
+      },
+      stop: function () {
+        try { adapter.stop(snapshot()); } catch (e) {}
+      }
+    };
+  })();
   window.__tocSeek = function (sec) {
     try {
       if (ytOn) return ytSeek(sec);
@@ -277,7 +367,7 @@
     window.__tocNowLocal = !!local;
     fetchLyrics(now.title, now.artist, knownDur);
     msMeta(now.title, now.artist, now.cover);
-    nativeMediaSync(!nowPaused()); /* nova faixa: atualiza título/artista no serviço */
+    TOCForeground.sync(); /* nova faixa: reenvia estado/metadados ao adaptador da plataforma */
     try { document.title = '▶ ' + now.title + ' — TOC'; } catch (e) {}
     paintBar();
   }
@@ -585,54 +675,12 @@
     } catch (e) {}
   }
   /* playbackState: sem isto o Android trata a media session como inativa
-     (notificação do ecrã de bloqueio não aparece / controles não respondem). */
+     (notificação do ecrã de bloqueio não aparece / controles não respondem).
+     Com userWantsPlay=true a MediaSession fica sempre em playing. */
   function setMsState(s) {
     try {
-      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = s;
-    } catch (e) {}
-    nativeMediaSync(s === 'playing');
-  }
-
-  /* ---------- serviço nativo (Android): música ao minimizar ---------- */
-  /* Sem foreground service o Android congela a WebView ao minimizar e a música
-     morre. O plugin TocMedia arranca/para o MediaPlaybackService conforme a
-     reprodução (o serviço vive só enquanto toca). Dedupe por estado+faixa. */
-  var _nmKey = '', _nmStopT = null, _nmSvcOn = false;
-  function nativeMediaSync(playing, fromNative) {
-    try {
-      if (!window.TOC_NATIVE) return;
-      var plug = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia;
-      if (!plug || !plug.update) return;
-      var t = (now && now.title) || '';
-      var a = (now && now.artist) || '';
-      var key = (playing ? '1' : '0') + '|' + t + '|' + a;
-      if (key === _nmKey) return;
-      _nmKey = key;
-      if (playing) {
-        /* retoma/nova faixa: cancela paragem pendente e reafirma o serviço */
-        if (_nmStopT) { clearTimeout(_nmStopT); _nmStopT = null; }
-        _nmSvcOn = true;
-        try {
-          plug.update({ title: t || 'TOC', artist: a || '', playing: true, position: Math.round((nowCur() || 0) * 1000) }).catch(function () {});
-        } catch (e) {}
-      } else {
-        /* pausa transitória em 2º plano (ex.: perda de foco de áudio): NÃO
-           parar o serviço — o bgKeepAlive retoma o áudio em 2s e o Android 12+
-           bloqueia arrancar um foreground service a partir do fundo. Só uma
-           pausa com o utilizador à vista (ou botão nativo) para o serviço. */
-        if (!fromNative && document.hidden) return;
-        /* só para o serviço 1s depois — trocas de faixa dão pause→play rápido
-           e o serviço não deve morrer/renascer por isso */
-        if (_nmStopT) clearTimeout(_nmStopT);
-        _nmStopT = setTimeout(function () {
-          _nmStopT = null;
-          try {
-            if (!_nmKey || _nmKey.charAt(0) !== '0') return;
-            _nmSvcOn = false;
-            var p2 = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia;
-            if (p2 && p2.update) p2.update({ title: t || 'TOC', artist: a || '', playing: false, position: 0 }).catch(function () {});
-          } catch (e) {}
-        }, 1000);
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = (s === 'paused' && TOCForeground.getUserWantsPlay()) ? 'playing' : s;
       }
     } catch (e) {}
   }
@@ -748,7 +796,6 @@
       st.cur = cur || 0; st.dur = dur || st.dur || 0; st.paused = !!paused;
       window.__tocNow.duration = dur || (window.__tocNow && window.__tocNow.duration) || 0;
     } catch (e) {}
-    nativeMediaSync(!paused);
   }
   function ytStop() {
     try {
@@ -807,7 +854,7 @@
       if (!ytOn) return false;
       if (!ytPlayer) {
         /* API/player ainda a carregar: guarda a intenção e deixa o onReady arrancar */
-        playReq = true; ytPaused = false;
+        TOCForeground.setUserWantsPlay(true); ytPaused = false;
         ytSetState(ytCur, ytDur, false);
         paintBar();
         armYtReadyWatch();
@@ -819,7 +866,7 @@
          playVideo() no iframe restaurado não arranca de forma fiável. */
       if (!ytPaused) {
         /* a tocar -> pausa */
-        playReq = false; ytPaused = true;
+        TOCForeground.setUserWantsPlay(false); ytPaused = true;
         try { ytPlayer.pauseVideo(); } catch (e) {}
         ytSetState(ytCur, ytDur, true);
         paintBar();
@@ -828,7 +875,7 @@
       /* play: recomeça a faixa do início, exatamente como uma nova reprodução
          (mesmo caminho do "seguinte"/"anterior") — sem seekTo, que era o que
          prendia o iframe restaurado em pausa. */
-      playReq = true; ytPaused = false; ytCur = 0;
+      TOCForeground.setUserWantsPlay(true); ytPaused = false; ytCur = 0;
       ytSetState(0, ytDur, false);
       paintBar();
       ytPlay(ytVid, currentKey, 0, true);
@@ -856,7 +903,7 @@
         return;
       }
       if (sheetQueue.length) { sheetStep(1); return; }
-      playReq = false;
+      TOCForeground.setUserWantsPlay(false);
       paintBar();
     } catch (e) {}
   }
@@ -906,7 +953,7 @@
     var myGen = playGen;
     var mySeq = ++ytSeq;
     var shouldPlay = autoplay !== false;
-    playReq = shouldPlay;
+    TOCForeground.setUserWantsPlay(shouldPlay);
     ytOn = true; ytVid = vid; ytCur = seekTo || 0; ytDur = 0; ytPaused = !shouldPlay; ytReady = false;
     /* relógio: no restauro (autoplay=false) não há tolerância de buffering;
        um 3 preso é logo tratado como pausa para o play recriar o player. */
@@ -970,8 +1017,8 @@
                 if (d) ytDur = d;
                 ytCur = c;
                 var YTS = YT.PlayerState;
-                if (ev.data === YTS.PLAYING) { ytPaused = false; playReq = true; ytBgTries = 0; try { startYtClock(); } catch (xC) {} try { flushPendingLyrics(); } catch (x) {} }
-                else if (ev.data === YTS.PAUSED) { if (playReq && document.hidden) { try { ytResumeBg(); } catch (xR) {} } else ytPaused = true; }
+                if (ev.data === YTS.PLAYING) { ytPaused = false; TOCForeground.setUserWantsPlay(true); ytBgTries = 0; try { startYtClock(); } catch (xC) {} try { flushPendingLyrics(); } catch (x) {} }
+                else if (ev.data === YTS.PAUSED) { ytPaused = true; }
                 else if (ev.data === YTS.BUFFERING) { /* mantém estado */ }
                 else if (ev.data === YTS.ENDED) { ytOnEnded(); return; }
                 ytSetState(ytCur, ytDur, ytPaused);
@@ -1100,7 +1147,7 @@
     if (!t) return;
     if (t.kind === 'catalog' && (t.src || t.url)) {
       mode = 'sheet';
-      playReq = true;
+      TOCForeground.setUserWantsPlay(true);
       try { ytStop(); } catch (e) {}
       stopAudioNow();
       now = { title: t.title, artist: t.artist || '', cover: t.cover || t.thumbnail || 'toc_slogan_5.png' };
@@ -1113,7 +1160,7 @@
       return;
     }
     mode = 'sheet';
-    playReq = true;
+    TOCForeground.setUserWantsPlay(true);
     stopAudioNow();
     if (t.kind === 'local' || t.kind === 'web' || t.kind === 'catalog') pushRecent(t);
     if (t.kind === 'web') {
@@ -1146,7 +1193,7 @@
   function playWebTrack(ref, queue, qi, qname) {
     if (!ref) return;
     mode = 'sheet';
-    playReq = true;
+    TOCForeground.setUserWantsPlay(true);
     if (queue && queue.length) setQueue(queue, qi, qname, { kind: 'web', ref: ref });
     var wkey = trackKey({ kind: 'web', ref: ref });
     var myGen = playGen;
@@ -1235,7 +1282,7 @@
       if (sheetQueue.length) {
         var n = sheetQi + dir;
         if (n >= sheetQueue.length) {
-          if (repeatMode === 'off') { playReq = false; try { if (ytOn) ytToggle(); else SND.pause(); } catch (e) {} paintBar(); return; }
+          if (repeatMode === 'off') { TOCForeground.setUserWantsPlay(false); try { if (ytOn) ytToggle(); else SND.pause(); } catch (e) {} paintBar(); return; }
           n = shuffleOn && sheetQueue.length > 1 ? Math.floor(Math.random() * sheetQueue.length) : 0;
         }
         if (n < 0) n = sheetQueue.length - 1;
@@ -1255,7 +1302,7 @@
       if (ytOn) {
         if (ytPlayer) { ytToggle(); return true; }
         /* API/player ainda a carregar: guarda a intenção sem reiniciar a faixa (não volta a 0:00) */
-        playReq = true; ytPaused = false;
+        TOCForeground.setUserWantsPlay(true); ytPaused = false;
         ytSetState(ytCur, ytDur, false);
         paintBar();
         armYtReadyWatch();
@@ -1263,8 +1310,8 @@
       }
       var wk = wantKey();
       if (SND.src && currentKey === wk) {
-        if (SND.paused) { setupIOSAudioSession(); playReq = true; SND.play().catch(function () {}); }
-        else { playReq = false; SND.pause(); }
+        if (SND.paused) { setupIOSAudioSession(); TOCForeground.setUserWantsPlay(true); SND.play().catch(function () {}); }
+        else { TOCForeground.setUserWantsPlay(false); SND.pause(); }
         paintBar();
         return true;
       }
@@ -1300,7 +1347,7 @@
   var webRetries = {};
   /* erro final: desistir em vez de retomar em loop — intenção off + pause de estado */
   function failPause(msg) {
-    try { playReq = false; } catch (e1) {}
+    try { TOCForeground.setUserWantsPlay(false); } catch (e1) {}
     try { setMsState('paused'); } catch (e2) {}
     try { toast(msg); } catch (e3) {}
     try { paintBar(); } catch (e4) {}
@@ -1355,7 +1402,7 @@
         return;
       }
       if (sheetQueue.length) { sheetStep(1); return; }
-      playReq = false;
+      TOCForeground.setUserWantsPlay(false);
       setMsState('paused');
       paintBar();
     } catch (e) {}
@@ -4501,7 +4548,7 @@
          browser continua em pausa como sempre. O <audio> em pausa é retomado
          pelo bgKeepAlive (2s) depois do seekWhenReady colar na posição. */
       var resumeN = !!window.TOC_NATIVE && st.paused === false;
-      playReq = resumeN;
+      TOCForeground.setUserWantsPlay(resumeN);
       setQueue(q, nqi, st.qn || '', t);
       if (t.kind === 'local') {
         var url = libURL[t.lid];
@@ -4607,22 +4654,15 @@
   window.addEventListener('pageshow', function () {
     try { setupIOSAudioSession(); setTimeout(bgKeepAlive, 400); } catch (e) {}
   });
+  /* ciclo de vida da página: NUNCA muda userWantsPlay; o shim de página impede
+     que este evento chegue ao player, mas se chegar só garante o adaptador. */
   document.addEventListener('visibilitychange', function () {
     try {
       setupIOSAudioSession();
-      if (document.hidden) {
-        _nmKey = ''; /* reafirma o serviço ao ir para 2º plano */
-        nativeMediaSync(!nowPaused());
-        saveUIState(true);
-        setTimeout(bgKeepAlive, 500); /* browser pode pausar ao esconder */
-      } else {
-        /* voltou à app com a música em pausa: se o serviço ficou ligado
-           (pausa transitória em 2º plano), para-o agora */
-        if (nowPaused() && _nmSvcOn) { _nmKey = ''; nativeMediaSync(false); }
-        paintBar();
-        if (ytOn) startYtClock();
-        setTimeout(bgKeepAlive, 300); /* se pausou em background, retoma já */
-      }
+      TOCForeground.ensure();
+      paintBar();
+      if (ytOn) startYtClock();
+      setTimeout(bgKeepAlive, 300);
     } catch (e) {}
   });
 
@@ -4724,8 +4764,8 @@
   };
   try {
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.setActionHandler('play', function () { playReq = true; setupIOSAudioSession(); try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {} paintBar(); });
-      navigator.mediaSession.setActionHandler('pause', function () { playReq = false; try { if (ytOn) { ytPaused = true; ytPlayer.pauseVideo(); } else SND.pause(); } catch (e) {} paintBar(); });
+      navigator.mediaSession.setActionHandler('play', function () { TOCForeground.setUserWantsPlay(true); setupIOSAudioSession(); try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {} paintBar(); });
+      navigator.mediaSession.setActionHandler('pause', function () { TOCForeground.setUserWantsPlay(false); try { if (ytOn) { ytPaused = true; ytPlayer.pauseVideo(); } else SND.pause(); } catch (e) {} paintBar(); });
       navigator.mediaSession.setActionHandler('previoustrack', function () { engPrev(); });
       navigator.mediaSession.setActionHandler('nexttrack', function () { engNext(); });
       try {
@@ -4742,22 +4782,28 @@
   } catch (e) {}
 
   /* botões nativos (notificação / fones / lockscreen) → mesmo caminho
-     dos handlers da media session; o plugin TocMedia chama isto via JS */
+     dos handlers da media session; o plugin TocMedia chama isto via JS.
+     state() é a sonda do watchdog nativo (Handler no serviço a cada 3s). */
   window.__tocMedia = {
     play: function () {
-      playReq = true;
+      TOCForeground.setUserWantsPlay(true);
       setupIOSAudioSession();
       try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {}
       paintBar();
-      nativeMediaSync(true);
     },
     pause: function () {
-      playReq = false;
+      TOCForeground.setUserWantsPlay(false);
       try { if (ytOn) { ytPaused = true; ytPlayer.pauseVideo(); } else SND.pause(); } catch (e) {}
       paintBar();
-      nativeMediaSync(false, true); /* botão nativo = intenção do utilizador */
     },
     next: function () { engNext(); },
-    prev: function () { engPrev(); }
+    prev: function () { engPrev(); },
+    state: function () {
+      return {
+        paused: !!nowPaused(),
+        userWantsPlay: TOCForeground.getUserWantsPlay(),
+        platform: TOCForeground.platform
+      };
+    }
   };
 })();
