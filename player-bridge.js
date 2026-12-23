@@ -41,6 +41,25 @@
   /* ---------- estado ---------- */
   var SND = new Audio();
   SND.preload = 'auto';
+  /* iOS Safari só mantém o áudio vivo em 2º plano se for SEMPRE o mesmo elemento
+     <audio>, ligado ao DOM e com playsinline (um `new Audio()` solto é suspenso
+     quando o separador/app é minimizado). */
+  try {
+    SND.playsInline = true;
+    SND.setAttribute('playsinline', '');
+    SND.setAttribute('webkit-playsinline', '');
+    SND.setAttribute('x-webkit-airplay', 'allow');
+    SND.setAttribute('aria-hidden', 'true');
+    SND.setAttribute('tabindex', '-1');
+    SND.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+    (function attachSnd() {
+      try {
+        if (SND.parentNode) return;
+        if (!document.body) { setTimeout(attachSnd, 50); return; }
+        document.body.appendChild(SND);
+      } catch (eA) {}
+    })();
+  } catch (e0) {}
   /* iOS 17+: declara o áudio como "playback" — sem isto o Safari/WKWebView pausa
      a música ao bloquear o ecrã (categoria ambient). Embutido no PWA standalone
      e no WebView da app nativa (AppDelegate também configura AVAudioSession). */
@@ -53,6 +72,21 @@
   }
   setupIOSAudioSession();
   try { document.addEventListener('pointerdown', setupIOSAudioSession, { once: true, passive: true }); } catch (e) {}
+  /* interrupções do sistema (chamada, outra app, notificação): ao voltar a "active"
+     retoma a faixa se o utilizador queria estar a ouvir. */
+  try {
+    if (navigator.audioSession && navigator.audioSession.addEventListener) {
+      navigator.audioSession.addEventListener('statechange', function () {
+        try {
+          setupIOSAudioSession();
+          if (navigator.audioSession.state === 'active' && playReq && SND.paused && SND.src && !ytOn) {
+            var p = SND.play();
+            if (p && p.catch) p.catch(function () {});
+          }
+        } catch (eSC) {}
+      });
+    }
+  } catch (eAS) {}
   /* YouTube IFrame: música exacta, corre no browser do utilizador (sem extração) */
   var ytApiP = null, ytPlayer = null, ytOn = false, ytVid = '', ytCur = 0, ytDur = 0, ytPaused = true, ytBox = null, ytOpenBtn = null, ytReady = false, ytSeq = 0, ytReadyTimer = null;
   var mode = 'sheet';
@@ -145,6 +179,7 @@
   function nowPaused() { return ytOn ? ytPaused : !!SND.paused; }
   function assignSrc(src, key) {
     try {
+      setupIOSAudioSession();
       ytStop(); /* faixa SND manda no YouTube */
       try { lastStopT = Date.now(); } catch (eLT) {}
       if (SND.src !== src) {
@@ -535,9 +570,16 @@
   function msMeta(title, artist, cover) {
     try {
       if (!('mediaSession' in navigator)) return;
+      var art = [];
+      if (cover) {
+        var src = String(cover);
+        try { src = new URL(src, location.href).href; } catch (eU) {}
+        var type = /\.png(\?|#|$)/i.test(src) ? 'image/png' : (/\.webp(\?|#|$)/i.test(src) ? 'image/webp' : 'image/jpeg');
+        art = [{ src: src, sizes: '512x512', type: type }];
+      }
       navigator.mediaSession.metadata = new MediaMetadata({
         title: title || 'TOC', artist: artist || 'TOC',
-        artwork: cover ? [{ src: cover, sizes: '512x512' }] : []
+        artwork: art
       });
     } catch (e) {}
   }
@@ -1174,7 +1216,7 @@
       }
       var wk = wantKey();
       if (SND.src && currentKey === wk) {
-        if (SND.paused) { playReq = true; SND.play().catch(function () {}); }
+        if (SND.paused) { setupIOSAudioSession(); playReq = true; SND.play().catch(function () {}); }
         else { playReq = false; SND.pause(); }
         paintBar();
         return true;
@@ -4503,14 +4545,19 @@
         return;
       }
       if (SND.src && SND.paused && Date.now() - lastStopT > 1200) {
+        setupIOSAudioSession();
         var p = SND.play();
         if (p && p.catch) p.catch(function () {});
       }
     } catch (e) {}
   }
   setInterval(bgKeepAlive, 2000);
+  window.addEventListener('pageshow', function () {
+    try { setupIOSAudioSession(); setTimeout(bgKeepAlive, 400); } catch (e) {}
+  });
   document.addEventListener('visibilitychange', function () {
     try {
+      setupIOSAudioSession();
       if (document.hidden) {
         saveUIState(true);
         setTimeout(bgKeepAlive, 500); /* browser pode pausar ao esconder */
@@ -4620,10 +4667,20 @@
   };
   try {
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.setActionHandler('play', function () { playReq = true; try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {} paintBar(); });
+      navigator.mediaSession.setActionHandler('play', function () { playReq = true; setupIOSAudioSession(); try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {} paintBar(); });
       navigator.mediaSession.setActionHandler('pause', function () { playReq = false; try { if (ytOn) { ytPaused = true; ytPlayer.pauseVideo(); } else SND.pause(); } catch (e) {} paintBar(); });
       navigator.mediaSession.setActionHandler('previoustrack', function () { engPrev(); });
       navigator.mediaSession.setActionHandler('nexttrack', function () { engNext(); });
+      try {
+        navigator.mediaSession.setActionHandler('seekto', function (d) {
+          try {
+            if (!d || typeof d.seekTime !== 'number') return;
+            if (ytOn) ytSeek(d.seekTime);
+            else if (SND.duration) SND.currentTime = Math.min(SND.duration - 1, Math.max(0, d.seekTime));
+            paintBar();
+          } catch (e) {}
+        });
+      } catch (e) {}
     }
   } catch (e) {}
 })();

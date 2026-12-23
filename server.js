@@ -983,6 +983,21 @@ const server = http.createServer(async (req, res) => {
     // Healthcheck Render
     if (p === '/healthz' || p === '/health') return send(res, 200, 'ok', 'text/plain; charset=utf-8');
 
+    // Digital Asset Links: o Chrome Android usa para confirmar a app nativa instalada
+    if (p === '/.well-known/assetlinks.json') {
+      const links = [{
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: 'ao.toc.app',
+          sha256_cert_fingerprints: [
+            '4C:E4:56:31:0B:04:04:AE:35:A6:C0:95:98:74:E1:BC:BF:4A:8B:0A:65:9B:27:89:2C:5A:9C:E1:80:3A:CD:CE'
+          ]
+        }
+      }];
+      return send(res, 200, JSON.stringify(links), 'application/json; charset=utf-8', req, 'public, max-age=3600');
+    }
+
     // APK Android mais recente (mesmo esquema da APlaca: /download/android -> GitHub Releases)
     if (p === '/download/android') {
       res.writeHead(302, { Location: 'https://github.com/kaka8Rq5Lp/Toc/releases/latest/download/Toc.apk', 'Cache-Control': 'no-store' });

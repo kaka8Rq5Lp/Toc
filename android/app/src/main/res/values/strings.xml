@@ -4,4 +4,5 @@
     <string name="title_activity_main">TOC</string>
     <string name="package_name">ao.toc.app</string>
     <string name="custom_url_scheme">ao.toc.app</string>
+    <string name="asset_statements">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://toc-l8np.onrender.com\"}}]</string>
 </resources>
