@@ -80,6 +80,7 @@ public class TocMediaPlugin extends Plugin {
         i.putExtra("title", title);
         i.putExtra("artist", artist);
         i.putExtra("position", position);
+        i.putExtra("userWantsPlay", playing);
 
         try {
             if (playing) {

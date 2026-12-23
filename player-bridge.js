@@ -705,7 +705,33 @@
     /* servidor yt-dlp pode demorar até 60s: não abortar aos 20s senão cai sempre p/ preview de 30s */
     try { if (AbortSignal && AbortSignal.timeout) opts.signal = AbortSignal.timeout(65000); } catch (e) {}
     return fetch(qs, opts).then(function (r) { return r.json(); }).then(function (d) {
-      return api((d && (d.stream_url || d.url)) || '');
+      /* stream_url vazio = sem áudio (nunca devolver o watch URL do YouTube como stream) */
+      return api((d && (d.stream_url !== undefined ? d.stream_url : d.url)) || '');
+    });
+  }
+
+  /* YouTube no APK: o iframe oficial pausa quando a app vai para 2º plano.
+     Resolve-se o áudio direto no servidor (/api/stream) e toca-se pelo <audio>,
+     que o foreground service mantém vivo. Se falhar, cai no iframe. */
+  function wantsDirectYt() { return !!window.TOC_NATIVE; }
+  function ytDirectFallback(vid, wkey, myGen) {
+    if (myGen !== playGen) return;
+    ytPlay(vid, wkey, 0, !!playReq);
+  }
+  function playYtViaAudio(ref, vid, wkey, myGen) {
+    toast('A preparar áudio…');
+    resolveStream(ref.title, ref.uploader, 'https://www.youtube.com/watch?v=' + vid, ref.duration || 0).then(function (su) {
+      if (myGen !== playGen) return;
+      var src = proxify(su);
+      if (!src) { ytDirectFallback(vid, wkey, myGen); return; }
+      assignSrc(src, wkey);
+      if (playReq) {
+        var p = SND.play();
+        if (p && p.catch) p.catch(function () { toast('Carrega play para ouvir'); });
+      }
+      try { paintBar(); } catch (e) {}
+    }).catch(function () {
+      ytDirectFallback(vid, wkey, myGen);
     });
   }
 
@@ -1214,9 +1240,11 @@
     var isOwnAudio = isCatalog || isDirectAudioUrl(refUrl);
     renderSheet();
     openNowPlayingView();
-    /* YouTube oficial: IFrame visível no browser do utilizador (sem proxy/extração) */
+    /* YouTube: no APK toca por áudio direto (<audio> + foreground service);
+       no browser mantém o IFrame oficial visível. */
     if (ytVid) {
       if (myGen !== playGen) return;
+      if (wantsDirectYt()) { playYtViaAudio(ref, ytVid, wkey, myGen); return; }
       ytPlay(ytVid, wkey, 0);
       return;
     }
@@ -1333,13 +1361,14 @@
   try {
     SND.addEventListener('pause', function () {
       try {
-        if (!playReq) return;
-        if (!document.hidden) return;
+        if (!playReq || ytOn) return;
+        /* o shim de visibilidade força document.hidden=false; a intenção
+           (playReq) é que decide — pausa involuntária do sistema retoma já. */
         if (Date.now() - lastStopT < 800) return;
         if (!SND.src || !(SND.currentTime > 0)) return;
         try { var p = SND.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
         setTimeout(function () {
-          try { if (playReq && document.hidden && SND.paused && SND.src && (Date.now() - lastStopT > 800)) { var p2 = SND.play(); if (p2 && p2.catch) p2.catch(function () {}); } } catch (e) {}
+          try { if (playReq && !ytOn && SND.paused && SND.src && (Date.now() - lastStopT > 800)) { var p2 = SND.play(); if (p2 && p2.catch) p2.catch(function () {}); } } catch (e) {}
         }, 1500);
       } catch (e) {}
     });
@@ -4581,8 +4610,23 @@
         } else if (ytid) {
           /* retoma o vídeo no IFrame oficial em pausa, no início (sem seek):
              ao carregar em play recomeça como uma nova reprodução.
-             No APK com faixa a tocar, retoma já (autoplay nativo permitido). */
-          ytPlay(ytid, wkey, 0, resumeN);
+             No APK tenta primeiro o áudio direto (continua em 2º plano). */
+          if (wantsDirectYt()) {
+            resolveStream(ref.title, ref.uploader, 'https://www.youtube.com/watch?v=' + ytid, ref.duration || 0).then(function (su) {
+              if (myGen !== playGen || _restored !== true) return;
+              if (trackKey(t) !== wantKey()) return;
+              var src = proxify(su);
+              if (!src) { ytPlay(ytid, wkey, 0, resumeN); return; }
+              assignSrc(src, wkey);
+              try { SND.pause(); } catch (e) {}
+              seekWhenReady(st.cur);
+            }).catch(function () {
+              if (myGen !== playGen || _restored !== true) return;
+              if (trackKey(t) === wantKey()) ytPlay(ytid, wkey, 0, resumeN);
+            });
+          } else {
+            ytPlay(ytid, wkey, 0, resumeN);
+          }
         } else if (!refUrl || ref.source === 'youtube') {
           /* sem id YouTube: tenta achar a mesma faixa na biblioteca local */
           catalogLookup(ref.title, ref.uploader, function (hit) {

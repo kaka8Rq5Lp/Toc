@@ -78,6 +78,9 @@ public class MediaPlaybackService extends Service {
                             } catch (Exception ignored) {}
                         }
                     });
+                } else {
+                    setSessionPlaying(false);
+                    stopSelf();
                 }
             } catch (Exception ignored) {}
             watchdog.postDelayed(this, WATCHDOG_MS);
@@ -103,6 +106,7 @@ public class MediaPlaybackService extends Service {
             i.putExtra("title", lastTitle);
             i.putExtra("artist", lastArtist);
             i.putExtra("position", lastPosition);
+            i.putExtra("userWantsPlay", true);
             if (!running && Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
             else ctx.startService(i);
         } catch (Exception ignored) {}
@@ -163,8 +167,9 @@ public class MediaPlaybackService extends Service {
         String action = intent != null ? intent.getAction() : null;
 
         if (ACTION_UPDATE.equals(action)) {
-            /* estado vindo do player-bridge: player a tocar com userWantsPlay=true */
-            userWantsPlay = true;
+            /* estado vindo do player-bridge: userWantsPlay explícito (nunca forçar true) */
+            boolean wants = intent.getBooleanExtra("userWantsPlay", true);
+            userWantsPlay = wants;
             String t = intent.getStringExtra("title");
             String a = intent.getStringExtra("artist");
             if (t != null && t.length() > 0) title = t;
@@ -173,6 +178,12 @@ public class MediaPlaybackService extends Service {
             lastTitle = title;
             lastArtist = artist;
             lastPosition = positionMs;
+            if (!wants) {
+                setSessionPlaying(false);
+                try { stopForeground(true); } catch (Exception ignored) {}
+                stopSelf();
+                return START_NOT_STICKY;
+            }
             goForeground();
             setSessionPlaying(true);
             return START_NOT_STICKY;
@@ -180,10 +191,20 @@ public class MediaPlaybackService extends Service {
 
         if (action != null) {
             /* botões: notificação / lockscreen / fones → player no WebView */
+            boolean isPause = ACTION_PAUSE.equals(action);
             if (ACTION_PLAY.equals(action)) userWantsPlay = true;
-            else if (ACTION_PAUSE.equals(action)) userWantsPlay = false;
-            goForeground();
+            else if (isPause) userWantsPlay = false;
+            if (ACTION_PLAY.equals(action)) {
+                goForeground();
+                setSessionPlaying(true);
+            }
             TocMediaPlugin.dispatchAction(action);
+            if (isPause) {
+                /* pausa explícita = serviço para (o JS confirma via update(false)) */
+                setSessionPlaying(false);
+                try { stopForeground(true); } catch (Exception ignored) {}
+                stopSelf();
+            }
             return START_NOT_STICKY;
         }
 

@@ -303,14 +303,16 @@ async function innertubeTryClient(host, c, videoId) {
 async function innertubeStream(videoId) {
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
   const hit = ytStreamCache.get(videoId);
-  if (hit) return hit;
+  /* URL googlevideo expira (~6h): renovar ao fim de 45 min para não servir links mortos */
+  if (hit && (Date.now() - hit.t) < 45 * 60 * 1000) return hit.url;
+  if (hit) ytStreamCache.delete(videoId);
   /* host+client em paralelo — 1º URL válida ganha */
   const jobs = [];
   for (const host of IT_HOSTS) for (const c of IT_CLIENTS) jobs.push(innertubeTryClient(host, c, videoId));
   const results = await Promise.allSettled(jobs);
   for (const r of results) {
     if (r.status === 'fulfilled' && r.value) {
-      ytStreamCache.set(videoId, r.value);
+      ytStreamCache.set(videoId, { url: r.value, t: Date.now() });
       if (ytStreamCache.size > 200) ytStreamCache.delete(ytStreamCache.keys().next().value);
       return r.value;
     }
@@ -887,15 +889,28 @@ async function handleApi(req, res, url, p) {
     const original = url.searchParams.get('url') || '';
     const title = url.searchParams.get('title') || '';
     const artist = url.searchParams.get('artist') || '';
+    const dur = Number(url.searchParams.get('dur') || 0);
+    const fresh = url.searchParams.get('fresh') === '1';
     if (!original && !title) return json(res, { error: 'URL vazio' }, 400);
     const ok = (streamUrl) => json(res, { url: original, stream_url: streamUrl, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
-    /* CATÁLOGO PRÓPRIO: só toca o que está na biblioteca local.
-       Nunca inventa faixas nem devolve previews de fontes externas. */
+    /* CATÁLOGO PRÓPRIO: só toca o que está na biblioteca local. */
     if (original && (isDirectLicensed(original) || isAudioUrl(original) ||
         original.startsWith('/catalog/audio/') || original.startsWith('/audio/'))) return ok(original);
-    /* YouTube desligado: nunca resolver nem devolver stream do YouTube */
+    /* YouTube: o APK precisa de áudio DIRETO (toca no <audio> e continua em 2º plano
+       com o foreground service; o iframe do YouTube pausa ao minimizar). */
     const isYt = /youtube\.com|youtu\.be/i.test(original);
-    if (isYt) return ok('');
+    if (isYt) {
+      const vid = ytIdFromUrl(original);
+      if (!vid) return ok('');
+      if (fresh) { try { ytStreamCache.delete(vid); } catch (e) {} }
+      let direct = '';
+      try { direct = await resolveYoutubeStream(vid); } catch (e) { direct = ''; }
+      if (!direct) {
+        const q = (title + ' ' + artist).trim();
+        if (q) { try { direct = await pickYoutubeByDuration(q, dur); } catch (e) { direct = ''; } }
+      }
+      return ok(direct || '');
+    }
     /* URL desconhecida/sem ficheiro: não há fallback externo (nada de resultados aleatórios) */
     return ok(/^https?:\/\//i.test(original) ? original : '');
   }
