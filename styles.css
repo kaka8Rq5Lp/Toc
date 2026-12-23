@@ -10,3 +10,12 @@
 .install-banner-close{flex:0 0 auto;border:0;background:transparent;color:#94a3b8;font:700 20px/1 Inter,system-ui,sans-serif;padding:4px 6px;cursor:pointer}
 .install-banner-close:hover{color:#fff}
 html.native-app .install-banner{display:none!important}
+/* --- aviso de atualização (app nativa, PWA e web) --- */
+.app-update-banner{position:fixed;left:12px;right:12px;bottom:calc(110px + env(safe-area-inset-bottom,0px));z-index:320;display:flex;align-items:center;gap:10px;background:#0e0e0e;color:#fff;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:12px 12px 12px 14px;box-shadow:0 14px 34px rgba(0,0,0,.55)}
+.app-update-banner-icon{width:38px;height:38px;border-radius:10px;flex:0 0 auto;display:block}
+.app-update-banner-text{flex:1 1 auto;margin:0;font-size:13px;line-height:1.35;color:#e5e5e5}
+.app-update-banner-button{flex:0 0 auto;border:0;border-radius:10px;background:#ff5a1f;color:#fff;font:700 13px Inter,system-ui,sans-serif;padding:10px 14px;cursor:pointer}
+.app-update-banner-button:hover{background:#ff6a33}
+.app-update-banner-button:disabled{opacity:.65;cursor:default}
+.app-update-banner-close{flex:0 0 auto;border:0;background:transparent;color:#94a3b8;font:700 20px/1 Inter,system-ui,sans-serif;padding:4px 6px;cursor:pointer}
+.app-update-banner-close:hover{color:#fff}

@@ -804,7 +804,25 @@ async function fetchLyrics(track, artist, dur) {
   return out;
 }
 
+let appVersionCache = null; /* { t, data } — última release Android publicada */
 async function handleApi(req, res, url, p) {
+  if (p === '/api/app-version') {
+    if (appVersionCache && Date.now() - appVersionCache.t < 5 * 60 * 1000) return json(res, appVersionCache.data, 200, req);
+    try {
+      const r = await fetch('https://github.com/kaka8Rq5Lp/Toc/releases/latest/download/version.json', {
+        headers: { 'User-Agent': 'TOC-version-check' },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      if (!data || (!data.versionCode && !data.versionName)) throw new Error('version.json inválido');
+      appVersionCache = { t: Date.now(), data };
+      return json(res, data, 200, req);
+    } catch (e) {
+      if (appVersionCache) return json(res, appVersionCache.data, 200, req);
+      return json(res, { error: 'Versão indisponível: ' + e.message }, 502, req);
+    }
+  }
   if (p === '/api/catalog') {
     await catalogReady;
     const q = (url.searchParams.get('q') || '').trim();
