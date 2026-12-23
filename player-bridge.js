@@ -277,6 +277,7 @@
     window.__tocNowLocal = !!local;
     fetchLyrics(now.title, now.artist, knownDur);
     msMeta(now.title, now.artist, now.cover);
+    nativeMediaSync(!nowPaused()); /* nova faixa: atualiza título/artista no serviço */
     try { document.title = '▶ ' + now.title + ' — TOC'; } catch (e) {}
     paintBar();
   }
@@ -589,6 +590,51 @@
     try {
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = s;
     } catch (e) {}
+    nativeMediaSync(s === 'playing');
+  }
+
+  /* ---------- serviço nativo (Android): música ao minimizar ---------- */
+  /* Sem foreground service o Android congela a WebView ao minimizar e a música
+     morre. O plugin TocMedia arranca/para o MediaPlaybackService conforme a
+     reprodução (o serviço vive só enquanto toca). Dedupe por estado+faixa. */
+  var _nmKey = '', _nmStopT = null, _nmSvcOn = false;
+  function nativeMediaSync(playing, fromNative) {
+    try {
+      if (!window.TOC_NATIVE) return;
+      var plug = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia;
+      if (!plug || !plug.update) return;
+      var t = (now && now.title) || '';
+      var a = (now && now.artist) || '';
+      var key = (playing ? '1' : '0') + '|' + t + '|' + a;
+      if (key === _nmKey) return;
+      _nmKey = key;
+      if (playing) {
+        /* retoma/nova faixa: cancela paragem pendente e reafirma o serviço */
+        if (_nmStopT) { clearTimeout(_nmStopT); _nmStopT = null; }
+        _nmSvcOn = true;
+        try {
+          plug.update({ title: t || 'TOC', artist: a || '', playing: true, position: Math.round((nowCur() || 0) * 1000) }).catch(function () {});
+        } catch (e) {}
+      } else {
+        /* pausa transitória em 2º plano (ex.: perda de foco de áudio): NÃO
+           parar o serviço — o bgKeepAlive retoma o áudio em 2s e o Android 12+
+           bloqueia arrancar um foreground service a partir do fundo. Só uma
+           pausa com o utilizador à vista (ou botão nativo) para o serviço. */
+        if (!fromNative && document.hidden) return;
+        /* só para o serviço 1s depois — trocas de faixa dão pause→play rápido
+           e o serviço não deve morrer/renascer por isso */
+        if (_nmStopT) clearTimeout(_nmStopT);
+        _nmStopT = setTimeout(function () {
+          _nmStopT = null;
+          try {
+            if (!_nmKey || _nmKey.charAt(0) !== '0') return;
+            _nmSvcOn = false;
+            var p2 = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia;
+            if (p2 && p2.update) p2.update({ title: t || 'TOC', artist: a || '', playing: false, position: 0 }).catch(function () {});
+          } catch (e) {}
+        }, 1000);
+      }
+    } catch (e) {}
   }
 
   /* ---------- resolução YouTube (cópia toca_web) ---------- */
@@ -702,6 +748,7 @@
       st.cur = cur || 0; st.dur = dur || st.dur || 0; st.paused = !!paused;
       window.__tocNow.duration = dur || (window.__tocNow && window.__tocNow.duration) || 0;
     } catch (e) {}
+    nativeMediaSync(!paused);
   }
   function ytStop() {
     try {
@@ -4450,7 +4497,11 @@
       var nqi = Math.min(Math.max(0, st.qi | 0), q.length - 1);
       var t = q[nqi];
       mode = 'sheet';
-      playReq = false; /* F5: SEMPRE em pausa na posição (autoplay bloqueado pelo browser) */
+      /* no APK (Capacitor) o autoplay é permitido: retoma onde estava; no
+         browser continua em pausa como sempre. O <audio> em pausa é retomado
+         pelo bgKeepAlive (2s) depois do seekWhenReady colar na posição. */
+      var resumeN = !!window.TOC_NATIVE && st.paused === false;
+      playReq = resumeN;
       setQueue(q, nqi, st.qn || '', t);
       if (t.kind === 'local') {
         var url = libURL[t.lid];
@@ -4482,8 +4533,9 @@
           seekWhenReady(st.cur);
         } else if (ytid) {
           /* retoma o vídeo no IFrame oficial em pausa, no início (sem seek):
-             ao carregar em play recomeça como uma nova reprodução. */
-          ytPlay(ytid, wkey, 0, false);
+             ao carregar em play recomeça como uma nova reprodução.
+             No APK com faixa a tocar, retoma já (autoplay nativo permitido). */
+          ytPlay(ytid, wkey, 0, resumeN);
         } else if (!refUrl || ref.source === 'youtube') {
           /* sem id YouTube: tenta achar a mesma faixa na biblioteca local */
           catalogLookup(ref.title, ref.uploader, function (hit) {
@@ -4559,9 +4611,14 @@
     try {
       setupIOSAudioSession();
       if (document.hidden) {
+        _nmKey = ''; /* reafirma o serviço ao ir para 2º plano */
+        nativeMediaSync(!nowPaused());
         saveUIState(true);
         setTimeout(bgKeepAlive, 500); /* browser pode pausar ao esconder */
       } else {
+        /* voltou à app com a música em pausa: se o serviço ficou ligado
+           (pausa transitória em 2º plano), para-o agora */
+        if (nowPaused() && _nmSvcOn) { _nmKey = ''; nativeMediaSync(false); }
         paintBar();
         if (ytOn) startYtClock();
         setTimeout(bgKeepAlive, 300); /* se pausou em background, retoma já */
@@ -4683,4 +4740,24 @@
       } catch (e) {}
     }
   } catch (e) {}
+
+  /* botões nativos (notificação / fones / lockscreen) → mesmo caminho
+     dos handlers da media session; o plugin TocMedia chama isto via JS */
+  window.__tocMedia = {
+    play: function () {
+      playReq = true;
+      setupIOSAudioSession();
+      try { if (ytOn) { ytPaused = false; ytPlayer.playVideo(); } else SND.play().catch(function () {}); } catch (e) {}
+      paintBar();
+      nativeMediaSync(true);
+    },
+    pause: function () {
+      playReq = false;
+      try { if (ytOn) { ytPaused = true; ytPlayer.pauseVideo(); } else SND.pause(); } catch (e) {}
+      paintBar();
+      nativeMediaSync(false, true); /* botão nativo = intenção do utilizador */
+    },
+    next: function () { engNext(); },
+    prev: function () { engPrev(); }
+  };
 })();

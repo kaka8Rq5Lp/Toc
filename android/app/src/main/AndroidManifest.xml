@@ -28,6 +28,14 @@
 
         <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
 
+        <!-- Reprodução em 2º plano: sem este serviço o Android congela o processo
+             ao minimizar e a música para. Vive só enquanto a faixa toca. -->
+        <service
+            android:name=".MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -44,4 +52,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- stream MP3 em 2º plano com ecrã apagado: wifi não pode adormecer -->
+    <uses-permission android:name="android.permission.WIFI_LOCK" />
 </manifest>
