@@ -1095,4 +1095,21 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log('TOC a ouvir em :' + PORT));
+server.listen(PORT, '0.0.0.0', () => {
+  console.log('TOC a ouvir em :' + PORT);
+  /* Keepalive: o cron do GitHub Actions é instável (buracos de horas) e o Render
+     free dorme aos 15 min sem tráfego. Self-ping inbound a /healthz a cada 10 min
+     mantém-no acordado enquanto o processo está vivo; o workflow fica de backup. */
+  const selfBase = String(process.env.RENDER_EXTERNAL_URL || 'https://toc-l8np.onrender.com').replace(/\/+$/, '');
+  const selfUrl = selfBase + '/healthz';
+  const ping = async () => {
+    try {
+      const r = await fetch(selfUrl, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) console.error('[keepalive] ' + selfUrl + ' status ' + r.status);
+    } catch (e) {
+      console.error('[keepalive] ' + selfUrl + ' ' + (e && e.message ? e.message : e));
+    }
+  };
+  setTimeout(ping, 60 * 1000);
+  setInterval(ping, 10 * 60 * 1000);
+});
