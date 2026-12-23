@@ -16,7 +16,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         /* activity destruída = WebView destruída = sem música: limpa o serviço
            para não ficar notificação/foreground service órfão */
         try {
