@@ -239,17 +239,19 @@ async function ytResolveLines(args, timeoutMs) {
 const INV_HOSTS = ['invidious.f5.si', 'yt.chocolatemoo53.com', 'invidious.tiekoetter.com', 'inv.nadeko.net'];
 async function invideoStream(videoId) {
   if (!/^[A-Za-z0-9_-]{6,}$/.test(videoId || '')) return '';
-  for (const host of INV_HOSTS) {
+  const jobs = INV_HOSTS.map(async (host) => {
     try {
       const r = await fetch('https://' + host + '/api/v1/videos/' + videoId, { signal: AbortSignal.timeout(9000) });
-      if (!r.ok) continue;
+      if (!r.ok) return '';
       const d = await r.json();
       const audios = (d.adaptiveFormats || []).filter((f) => /^audio\//.test(f.type || '') && f.url);
-      if (!audios.length) continue;
+      if (!audios.length) return '';
       audios.sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
-      if (audios[0].url) return audios[0].url;
-    } catch (e) { /* instância morta — próxima */ }
-  }
+      return audios[0].url || '';
+    } catch (e) { return ''; /* instância morta — tenta as restantes em paralelo */ }
+  });
+  const results = await Promise.allSettled(jobs);
+  for (const r of results) if (r.status === 'fulfilled' && r.value) return r.value;
   return '';
 }
 function ytIdFromUrl(u) {
@@ -331,7 +333,10 @@ async function resolveYoutubeStream(videoId) {
     30000
   );
   const line = (r.lines || []).find((l) => /^https:\/\//.test(l) && !/m3u8|manifest/i.test(l));
-  return line || '';
+  if (line) return line;
+  /* O fallback já existia mas não era chamado: no Render, se Innertube e yt-dlp
+     forem bloqueados, tenta obter o áudio numa instância Invidious disponível. */
+  try { return await invideoStream(videoId); } catch (e) { return ''; }
 }
 /* busca Innertube WEB: não extrai player (passa no datacenter onde yt-dlp search leva 403) */
 async function innertubeSearch(q, limit) {
