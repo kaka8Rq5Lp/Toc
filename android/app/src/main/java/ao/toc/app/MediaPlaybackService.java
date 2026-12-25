@@ -291,7 +291,7 @@ public class MediaPlaybackService extends MediaSessionService {
     /* ---------- resolução nativa de tocres:// (fila inteira vive no ExoPlayer) ---------- */
 
     private DataSpec resolveTocDataSpec(DataSpec dataSpec) throws IOException {
-        Uri uri = dataSpec.getUri();
+        Uri uri = dataSpec.uri;
         if (!"tocres".equalsIgnoreCase(uri.getScheme())) return dataSpec;
         String host = uri.getHost();
         if ("local".equals(host)) {
