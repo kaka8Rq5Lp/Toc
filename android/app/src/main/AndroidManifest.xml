@@ -28,13 +28,16 @@
 
         <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
 
-        <!-- Reprodução em 2º plano: sem este serviço o Android congela o processo
-             ao minimizar e a música para. Vive só enquanto a faixa toca. -->
+        <!-- Media3 mantém player, fila e sessão fora da Activity/WebView. -->
         <service
             android:name=".MediaPlaybackService"
-            android:exported="false"
+            android:exported="true"
             android:foregroundServiceType="mediaPlayback"
-            android:stopWithTask="false" />
+            android:stopWithTask="false">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

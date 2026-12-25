@@ -26,13 +26,31 @@
   function parseT(s) { var m = /^(\d+):(\d{2})$/.exec((s || '').trim()); return m ? (+m[1]) * 60 + (+m[2]) : -1; }
   function uid() { return 'x' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
   function esc(s) { return (s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  var toastNode = null, toastTimer = null, toastHideTimer = null;
   function toast(msg) {
     try {
-      var t = document.createElement('div');
-      t.textContent = msg;
-      t.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);background:#161616;border:1px solid #2a2a2a;color:#fff;font:600 13px Inter,system-ui,sans-serif;padding:10px 16px;border-radius:999px;z-index:9999;box-shadow:0 8px 30px rgba(0,0,0,.5);max-width:90vw;text-align:center;';
-      document.body.appendChild(t);
-      setTimeout(function () { t.style.opacity = '0'; t.style.transition = 'opacity .4s'; setTimeout(function () { t.remove(); }, 450); }, 2600);
+      if (!document.body) return;
+      if (!toastNode || !document.body.contains(toastNode)) {
+        toastNode = document.createElement('div');
+        toastNode.id = 'toc-toast';
+        toastNode.setAttribute('role', 'status');
+        toastNode.setAttribute('aria-live', 'polite');
+        toastNode.style.cssText = 'position:fixed;left:50%;bottom:calc(112px + env(safe-area-inset-bottom));transform:translate(-50%,8px);background:rgba(25,25,25,.96);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.1);color:#f5f5f5;font:600 13px Inter,system-ui,sans-serif;padding:11px 16px;border-radius:14px;z-index:9999;box-shadow:0 12px 36px rgba(0,0,0,.42);max-width:min(90vw,440px);text-align:center;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;';
+        document.body.appendChild(toastNode);
+      }
+      if (toastTimer) clearTimeout(toastTimer);
+      if (toastHideTimer) clearTimeout(toastHideTimer);
+      toastNode.textContent = String(msg || '');
+      toastNode.style.opacity = '1';
+      toastNode.style.transform = 'translate(-50%,0)';
+      toastTimer = setTimeout(function () {
+        if (!toastNode) return;
+        toastNode.style.opacity = '0';
+        toastNode.style.transform = 'translate(-50%,8px)';
+        toastHideTimer = setTimeout(function () {
+          if (toastNode) toastNode.textContent = '';
+        }, 220);
+      }, 2400);
     } catch (e) {}
   }
 
@@ -293,7 +311,7 @@
       if (!uri) throw new Error('Fonte de áudio vazia');
       nativeState.active = true;
       nativeState.failed = false;
-      return plug.play({ uri: uri, title: (now && now.title) || 'TOC', artist: (now && now.artist) || '', position: Math.round(nativeState.position * 1000) });
+      return plug.play({ uri: uri, title: (now && now.title) || 'TOC', artist: (now && now.artist) || '', cover: (now && now.cover) || '', position: Math.round(nativeState.position * 1000) });
     }).catch(function (err) {
       nativeState.active = false;
       toast('Não foi possível iniciar áudio Android');

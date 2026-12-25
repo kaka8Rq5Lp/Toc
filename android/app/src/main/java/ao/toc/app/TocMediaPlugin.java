@@ -2,8 +2,10 @@ package ao.toc.app;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.util.Base64;
 import android.os.Build;
 import android.os.Handler;
@@ -16,10 +18,20 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import com.getcapacitor.JSObject;
+import com.google.common.util.concurrent.ListenableFuture;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 
 /**
  * Ponte entre o player-bridge (JS) e o MediaPlaybackService.
@@ -32,6 +44,82 @@ public class TocMediaPlugin extends Plugin {
 
     private static TocMediaPlugin instance;
     private static final Map<String, FileOutputStream> localWrites = new HashMap<>();
+    private static final Object controllerLock = new Object();
+    private static volatile MediaController mediaController;
+    private static ListenableFuture<MediaController> controllerFuture;
+    private static boolean controllerListenerAttached = false;
+    private static final Executor MAIN_EXECUTOR = command ->
+        new Handler(Looper.getMainLooper()).post(command);
+
+    private interface ControllerAction { void run(MediaController controller); }
+
+    private void withController(PluginCall call, ControllerAction action) {
+        Context ctx = getContext();
+        if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
+        ListenableFuture<MediaController> future;
+        synchronized (controllerLock) {
+            if (mediaController != null) {
+                MediaController current = mediaController;
+                MAIN_EXECUTOR.execute(() -> action.run(current));
+                return;
+            }
+            if (controllerFuture == null) {
+                SessionToken token = new SessionToken(ctx,
+                    new ComponentName(ctx, MediaPlaybackService.class));
+                controllerFuture = new MediaController.Builder(ctx, token).buildAsync();
+            }
+            future = controllerFuture;
+        }
+        future.addListener(() -> {
+            try {
+                MediaController current = future.get();
+                synchronized (controllerLock) {
+                    mediaController = current;
+                    if (!controllerListenerAttached) {
+                        current.addListener(new Player.Listener() {
+                            @Override public void onEvents(Player player, Player.Events events) {
+                                syncControllerState(player);
+                            }
+                            @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                                MediaPlaybackService.playerFailed = true;
+                                MediaPlaybackService.userWantsPlay = false;
+                                syncControllerState(current);
+                            }
+                            @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                                MediaPlaybackService.playerFailed = false;
+                            }
+                        });
+                        controllerListenerAttached = true;
+                    }
+                }
+                action.run(current);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                call.reject("TocMedia: ligação ao player interrompida");
+            } catch (ExecutionException | RuntimeException e) {
+                synchronized (controllerLock) { controllerFuture = null; }
+                call.reject("TocMedia: player nativo indisponível");
+            }
+        }, MAIN_EXECUTOR);
+    }
+
+    private static void syncControllerState(Player player) {
+        if (player == null) return;
+        MediaPlaybackService.userWantsPlay = player.getPlayWhenReady();
+        MediaPlaybackService.playerIsPlaying = player.isPlaying();
+        int state = player.getPlaybackState();
+        MediaPlaybackService.playerIsReady = state == Player.STATE_READY || state == Player.STATE_ENDED;
+        MediaPlaybackService.playerPosition = Math.max(0L, player.getCurrentPosition());
+        long duration = player.getDuration();
+        MediaPlaybackService.playerDuration = duration == C.TIME_UNSET ? 0L : Math.max(0L, duration);
+        MediaPlaybackService.lastPosition = MediaPlaybackService.playerPosition;
+        MediaMetadata metadata = player.getMediaMetadata();
+        if (metadata.title != null) MediaPlaybackService.lastTitle = metadata.title.toString();
+        if (metadata.artist != null) MediaPlaybackService.lastArtist = metadata.artist.toString();
+        emitPlaybackState(MediaPlaybackService.playerPosition, MediaPlaybackService.playerDuration,
+            MediaPlaybackService.playerIsPlaying, MediaPlaybackService.playerIsReady,
+            MediaPlaybackService.userWantsPlay, MediaPlaybackService.playerFailed);
+    }
 
     @Override
     public void load() {
@@ -72,81 +160,66 @@ public class TocMediaPlugin extends Plugin {
         long position = posObj != null ? (long) (posObj.doubleValue()) : 0L;
         position = Math.max(0L, position);
 
-        /* partilha o estado central com o serviço (watchdog nativo lê daqui) */
+        /* Metadata e intenção: o MediaController é o dono do player real. */
         MediaPlaybackService.userWantsPlay = playing;
         MediaPlaybackService.lastTitle = title;
         MediaPlaybackService.lastArtist = artist;
         MediaPlaybackService.lastPosition = position;
-
-        Intent i = new Intent(ctx, MediaPlaybackService.class);
-        i.setAction(MediaPlaybackService.ACTION_UPDATE);
-        i.putExtra("title", title);
-        i.putExtra("artist", artist);
-        i.putExtra("position", position);
-        i.putExtra("userWantsPlay", playing);
-
-        try {
-            if (playing) {
-                if (!MediaPlaybackService.isRunning() && Build.VERSION.SDK_INT >= 26) {
-                    ctx.startForegroundService(i);
-                } else {
-                    ctx.startService(i);
-                }
-            } else {
-                /* pausa do utilizador = só aqui o serviço para */
-                ctx.stopService(i);
-            }
-            call.resolve();
-        } catch (Exception e) {
-            call.reject("TocMedia: " + e.getMessage());
-        }
+        MediaController current = mediaController;
+        if (!playing && current != null) MAIN_EXECUTOR.execute(current::pause);
+        call.resolve();
     }
 
     /** Entrega uma fonte reproduzível ao player nativo, que continua vivo sem a WebView. */
     @PluginMethod
     public void play(PluginCall call) {
-        Context ctx = getContext();
         String uri = call.getString("uri", "");
-        if (ctx == null || uri == null || uri.length() == 0) { call.reject("TocMedia: fonte vazia"); return; }
+        if (uri == null || uri.length() == 0) { call.reject("TocMedia: fonte vazia"); return; }
         String title = call.getString("title", "TOC");
         String artist = call.getString("artist", "");
+        String cover = call.getString("cover", "");
         long position = Math.max(0L, call.getLong("position", 0L));
-        /* O erro pertence à faixa anterior. Limpa antes do serviço emitir
-           qualquer estado enquanto prepara esta nova tentativa. */
         MediaPlaybackService.playerFailed = false;
         MediaPlaybackService.userWantsPlay = true;
         MediaPlaybackService.lastTitle = title;
         MediaPlaybackService.lastArtist = artist;
         MediaPlaybackService.lastPosition = position;
-        Intent i = new Intent(ctx, MediaPlaybackService.class);
-        i.setAction(MediaPlaybackService.ACTION_UPDATE);
-        i.putExtra("title", title);
-        i.putExtra("artist", artist);
-        i.putExtra("position", position);
-        i.putExtra("userWantsPlay", true);
-        i.putExtra("mediaUrl", uri);
-        try {
-            if (!MediaPlaybackService.isRunning() && Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
-            else ctx.startService(i);
+        withController(call, controller -> {
+            Uri source = Uri.parse(uri);
+            if (source.getScheme() == null) source = Uri.fromFile(new File(uri));
+            MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .setTitle(title == null ? "TOC" : title)
+                .setArtist(artist == null ? "" : artist);
+            if (cover != null && !cover.isEmpty()) {
+                Uri artwork = Uri.parse(cover);
+                if (artwork.getScheme() != null) metadata.setArtworkUri(artwork);
+            }
+            MediaItem item = new MediaItem.Builder()
+                .setMediaId("toc:" + System.nanoTime())
+                .setUri(source)
+                .setMediaMetadata(metadata.build())
+                .build();
+            controller.setMediaItem(item, position);
+            controller.prepare();
+            controller.play();
             call.resolve();
-        } catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
+        });
     }
 
     @PluginMethod
     public void pause(PluginCall call) {
-        Context ctx = getContext();
-        if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
-        try { ctx.startService(new Intent(ctx, MediaPlaybackService.class).setAction(MediaPlaybackService.ACTION_PAUSE)); call.resolve(); }
-        catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
+        MediaPlaybackService.userWantsPlay = false;
+        MediaController current = mediaController;
+        if (current != null) MAIN_EXECUTOR.execute(current::pause);
+        call.resolve();
     }
 
     @PluginMethod
     public void seek(PluginCall call) {
-        Context ctx = getContext();
-        if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
-        Intent i = new Intent(ctx, MediaPlaybackService.class).setAction("ao.toc.app.action.SEEK");
-        i.putExtra("position", Math.max(0L, call.getLong("position", 0L)));
-        try { ctx.startService(i); call.resolve(); } catch (Exception e) { call.reject("TocMedia: " + e.getMessage()); }
+        long position = Math.max(0L, call.getLong("position", 0L));
+        MediaController current = mediaController;
+        if (current != null) MAIN_EXECUTOR.execute(() -> current.seekTo(position));
+        call.resolve();
     }
 
     @PluginMethod
@@ -253,6 +326,14 @@ public class TocMediaPlugin extends Plugin {
             localWrites.clear();
         }
         if (instance == this) instance = null;
+        ListenableFuture<MediaController> future;
+        synchronized (controllerLock) {
+            future = controllerFuture;
+            controllerFuture = null;
+            mediaController = null;
+            controllerListenerAttached = false;
+        }
+        if (future != null) MediaController.releaseFuture(future);
         super.handleOnDestroy();
     }
 }
