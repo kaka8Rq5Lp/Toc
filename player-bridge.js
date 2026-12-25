@@ -226,6 +226,30 @@
   var nativeAndroid = TOCForeground.platform === 'android';
   var nativeState = { active: false, ready: false, playing: false, position: 0, duration: 0, failed: false };
   var nativeLocalUris = {};
+  function applyNativePlaybackState(st) {
+    if (!nativeAndroid || !st) return;
+    var currentAttempt = nativeState.active;
+    nativeState.ready = !!st.ready;
+    nativeState.playing = !!st.playing;
+    if (currentAttempt && st.failed && !nativeState.failed) {
+      toast('Não foi possível reproduzir esta faixa no Android');
+      nativeState.active = false; /* um único aviso por tentativa; ignora estado antigo */
+    }
+    nativeState.failed = !!st.failed;
+    nativeState.position = Math.max(0, Number(st.position) || 0) / 1000;
+    nativeState.duration = Math.max(0, Number(st.duration) || 0) / 1000;
+    window.__tocState.cur = nativeState.position;
+    window.__tocState.dur = nativeState.duration;
+    window.__tocState.paused = !nativeState.playing;
+    /* Eventos do serviço podem chegar entre faixas; só uma tentativa atual
+       pode alterar a intenção de reprodução mantida pelo player JS. */
+    if (currentAttempt && typeof st.userWantsPlay === 'boolean') {
+      if (TOCForeground.getUserWantsPlay() !== st.userWantsPlay) TOCForeground.setUserWantsPlay(st.userWantsPlay);
+      playReq = !!st.userWantsPlay;
+    }
+    try { setMsState(nativeState.playing ? 'playing' : 'paused'); } catch (eMS) {}
+    try { updateLyricIndex(); flushPendingLyrics(); paintBar(); } catch (e) {}
+  }
   function nativePlugin() {
     try { return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.TocMedia; } catch (e) { return null; }
   }
@@ -279,23 +303,7 @@
   if (nativeAndroid) {
     try {
       var nativePlug = nativePlugin();
-      if (nativePlug && nativePlug.addListener) nativePlug.addListener('nativePlaybackState', function (st) {
-        if (!st) return;
-        nativeState.active = true;
-        nativeState.ready = !!st.ready;
-        nativeState.playing = !!st.playing;
-        if (st.failed && !nativeState.failed) toast('Não foi possível reproduzir esta faixa no Android');
-        nativeState.failed = !!st.failed;
-        nativeState.position = Math.max(0, Number(st.position) || 0) / 1000;
-        nativeState.duration = Math.max(0, Number(st.duration) || 0) / 1000;
-        window.__tocState.cur = nativeState.position;
-        window.__tocState.dur = nativeState.duration;
-        window.__tocState.paused = !nativeState.playing;
-        if (typeof st.userWantsPlay === 'boolean' && TOCForeground.getUserWantsPlay() !== st.userWantsPlay) TOCForeground.setUserWantsPlay(st.userWantsPlay);
-        playReq = !!st.userWantsPlay;
-        try { setMsState(nativeState.playing ? 'playing' : 'paused'); } catch (eMS) {}
-        try { updateLyricIndex(); flushPendingLyrics(); paintBar(); } catch (e) {}
-      });
+      if (nativePlug && nativePlug.addListener) nativePlug.addListener('nativePlaybackState', applyNativePlaybackState);
     } catch (e) {}
   }
   if (nativeAndroid) {
@@ -1286,6 +1294,9 @@
   }
   function startTrack(t, qname) {
     if (!t) return;
+    /* Descarta eventos/erros pendentes da faixa anterior antes de qualquer
+       update ou pause nativo disparado ao iniciar a próxima faixa. */
+    if (nativeAndroid) { nativeState.active = false; nativeState.failed = false; }
     if (t.kind === 'catalog' && (t.src || t.url)) {
       mode = 'sheet';
       TOCForeground.setUserWantsPlay(true);
@@ -1611,18 +1622,7 @@
       var plug = nativePlugin();
       if (!plug || !plug.getState) return;
       plug.getState().then(function (st) {
-        if (!st) return;
-        nativeState.ready = !!st.ready;
-        nativeState.playing = !!st.playing;
-        if (st.failed && !nativeState.failed) toast('Não foi possível reproduzir esta faixa no Android');
-        nativeState.failed = !!st.failed;
-        nativeState.position = Math.max(0, Number(st.position) || 0) / 1000;
-        nativeState.duration = Math.max(0, Number(st.duration) || 0) / 1000;
-        if (typeof st.userWantsPlay === 'boolean') playReq = st.userWantsPlay;
-        window.__tocState.cur = nativeState.position;
-        window.__tocState.dur = nativeState.duration;
-        window.__tocState.paused = !nativeState.playing;
-        try { setMsState(nativeState.playing ? 'playing' : 'paused'); updateLyricIndex(); flushPendingLyrics(); paintBar(); } catch (e) {}
+        applyNativePlaybackState(st);
       }).catch(function () {});
     }, 1000); } catch (e) {}
   }

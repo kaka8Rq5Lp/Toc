@@ -111,6 +111,9 @@ public class TocMediaPlugin extends Plugin {
         String title = call.getString("title", "TOC");
         String artist = call.getString("artist", "");
         long position = Math.max(0L, call.getLong("position", 0L));
+        /* O erro pertence à faixa anterior. Limpa antes do serviço emitir
+           qualquer estado enquanto prepara esta nova tentativa. */
+        MediaPlaybackService.playerFailed = false;
         MediaPlaybackService.userWantsPlay = true;
         MediaPlaybackService.lastTitle = title;
         MediaPlaybackService.lastArtist = artist;
