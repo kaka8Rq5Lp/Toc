@@ -10,7 +10,6 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.MediaMetadata;
 import android.media.AudioAttributes;
-import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
@@ -65,10 +64,6 @@ public class MediaPlaybackService extends Service {
     private String artist = "";
     private long positionMs = 0L;
     private MediaPlayer player;
-    private AudioManager audioManager;
-    private AudioManager.OnAudioFocusChangeListener focusListener;
-    private boolean pausedForFocus = false;
-    private boolean hasAudioFocus = false;
     private String mediaUrl = "";
     private final Handler positionHandler = new Handler(Looper.getMainLooper());
     private final Runnable positionTick = new Runnable() {
@@ -86,6 +81,14 @@ public class MediaPlaybackService extends Service {
                 if (userWantsPlay) {
                     /* ciclo de vida não muda estado: só garante FGS + locks + session playing */
                     goForeground();
+                    /* Algumas versões/camadas Android param o MediaPlayer quando
+                       a Activity perde foco, mesmo com o serviço em foreground.
+                       Retoma apenas paragens inesperadas: nunca sobrepõe uma
+                       pausa do utilizador nem uma interrupção temporária de foco. */
+                    if (playerIsReady && !playerIsPlaying
+                            && (playerDuration <= 0L || playerPosition < playerDuration - 1000L)) {
+                        resumePlayer();
+                    }
                     /* O player vive neste serviço; não depende de executar JavaScript em segundo plano. */
                     publishPlayerState();
                 } else {
@@ -152,20 +155,6 @@ public class MediaPlaybackService extends Service {
                 @Override public void onSeekTo(long pos) { seekPlayer(pos); }
             });
             session.setActive(true);
-        } catch (Exception ignored) {}
-
-        try {
-            audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
-            focusListener = change -> {
-                if (change == AudioManager.AUDIOFOCUS_GAIN) {
-                    if (pausedForFocus && userWantsPlay) { pausedForFocus = false; resumePlayer(); }
-                } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    if (player != null && playerIsPlaying) { pausedForFocus = true; try { player.pause(); } catch (Exception ignored) {} playerIsPlaying = false; publishPlayerState(); }
-                } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
-                    pausedForFocus = false;
-                    pausePlayer();
-                }
-            };
         } catch (Exception ignored) {}
 
         try {
@@ -298,13 +287,8 @@ public class MediaPlaybackService extends Service {
     private void resumePlayer() {
         userWantsPlay = true;
         goForeground();
-        try {
-            if (audioManager != null && !hasAudioFocus) {
-                int result = audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
-                hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-                if (!hasAudioFocus) { publishPlayerState(); return; }
-            }
-        } catch (Exception ignored) {}
+        /* Não pede foco exclusivo: a música da TOC continua quando outra app
+           recebe foco ao abrir um vídeo, chamada ou outra atividade. */
         try { if (player != null && playerIsReady && !player.isPlaying()) player.start(); } catch (Exception ignored) {}
         publishPlayerState();
     }
@@ -313,9 +297,6 @@ public class MediaPlaybackService extends Service {
         userWantsPlay = false;
         try { if (player != null && player.isPlaying()) player.pause(); } catch (Exception ignored) {}
         playerIsPlaying = false;
-        pausedForFocus = false;
-        try { if (audioManager != null && hasAudioFocus) audioManager.abandonAudioFocus(focusListener); } catch (Exception ignored) {}
-        hasAudioFocus = false;
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
         publishPlayerState();
@@ -454,8 +435,6 @@ public class MediaPlaybackService extends Service {
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignored) {}
         try { if (wifiLock != null && wifiLock.isHeld()) wifiLock.release(); } catch (Exception ignored) {}
         try { if (session != null) { session.setActive(false); session.release(); session = null; } } catch (Exception ignored) {}
-        try { if (audioManager != null && hasAudioFocus) audioManager.abandonAudioFocus(focusListener); } catch (Exception ignored) {}
-        hasAudioFocus = false;
         super.onDestroy();
     }
 
