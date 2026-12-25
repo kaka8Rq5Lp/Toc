@@ -33,6 +33,9 @@ public class MediaPlaybackService extends MediaSessionService {
     static volatile boolean playerIsPlaying = false;
     static volatile boolean playerIsReady = false;
     static volatile boolean playerFailed = false;
+    static volatile String playerMediaId = "";
+    static volatile String playerMediaUri = "";
+    static volatile String playerArtworkUri = "";
 
     private ExoPlayer player;
     private MediaSession mediaSession;
@@ -155,6 +158,17 @@ public class MediaPlaybackService extends MediaSessionService {
                 || player.getPlaybackState() == Player.STATE_ENDED;
             userWantsPlay = player.getPlayWhenReady();
             lastPosition = playerPosition;
+            MediaItem item = player.getCurrentMediaItem();
+            if (item != null) {
+                playerMediaId = item.mediaId;
+                if (item.localConfiguration != null && item.localConfiguration.uri != null) {
+                    playerMediaUri = item.localConfiguration.uri.toString();
+                }
+            }
+            MediaMetadata metadata = player.getMediaMetadata();
+            if (metadata.title != null) lastTitle = metadata.title.toString();
+            if (metadata.artist != null) lastArtist = metadata.artist.toString();
+            if (metadata.artworkUri != null) playerArtworkUri = metadata.artworkUri.toString();
         }
         TocMediaPlugin.emitPlaybackState(
             playerPosition, playerDuration, playerIsPlaying, playerIsReady,

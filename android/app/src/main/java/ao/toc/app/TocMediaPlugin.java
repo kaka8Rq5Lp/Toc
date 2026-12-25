@@ -113,9 +113,17 @@ public class TocMediaPlugin extends Plugin {
         long duration = player.getDuration();
         MediaPlaybackService.playerDuration = duration == C.TIME_UNSET ? 0L : Math.max(0L, duration);
         MediaPlaybackService.lastPosition = MediaPlaybackService.playerPosition;
+        MediaItem currentItem = player.getCurrentMediaItem();
+        if (currentItem != null) {
+            MediaPlaybackService.playerMediaId = currentItem.mediaId;
+            if (currentItem.localConfiguration != null && currentItem.localConfiguration.uri != null) {
+                MediaPlaybackService.playerMediaUri = currentItem.localConfiguration.uri.toString();
+            }
+        }
         MediaMetadata metadata = player.getMediaMetadata();
         if (metadata.title != null) MediaPlaybackService.lastTitle = metadata.title.toString();
         if (metadata.artist != null) MediaPlaybackService.lastArtist = metadata.artist.toString();
+        if (metadata.artworkUri != null) MediaPlaybackService.playerArtworkUri = metadata.artworkUri.toString();
         emitPlaybackState(MediaPlaybackService.playerPosition, MediaPlaybackService.playerDuration,
             MediaPlaybackService.playerIsPlaying, MediaPlaybackService.playerIsReady,
             MediaPlaybackService.userWantsPlay, MediaPlaybackService.playerFailed);
@@ -178,7 +186,11 @@ public class TocMediaPlugin extends Plugin {
         String title = call.getString("title", "TOC");
         String artist = call.getString("artist", "");
         String cover = call.getString("cover", "");
+        String mediaId = call.getString("mediaId", "");
         long position = Math.max(0L, call.getLong("position", 0L));
+        int repeatMode = Math.max(Player.REPEAT_MODE_OFF, Math.min(Player.REPEAT_MODE_ALL,
+            call.getInt("repeatMode", Player.REPEAT_MODE_OFF)));
+        boolean shuffle = call.getBoolean("shuffle", false);
         MediaPlaybackService.playerFailed = false;
         MediaPlaybackService.userWantsPlay = true;
         MediaPlaybackService.lastTitle = title;
@@ -195,15 +207,65 @@ public class TocMediaPlugin extends Plugin {
                 if (artwork.getScheme() != null) metadata.setArtworkUri(artwork);
             }
             MediaItem item = new MediaItem.Builder()
-                .setMediaId("toc:" + System.nanoTime())
+                .setMediaId(mediaId == null || mediaId.isEmpty() ? "toc:" + System.nanoTime() : mediaId)
                 .setUri(source)
                 .setMediaMetadata(metadata.build())
                 .build();
+            controller.setRepeatMode(repeatMode);
+            controller.setShuffleModeEnabled(shuffle);
             controller.setMediaItem(item, position);
             controller.prepare();
             controller.play();
             call.resolve();
         });
+    }
+
+    @PluginMethod
+    public void appendQueue(PluginCall call) {
+        com.getcapacitor.JSArray entries = call.getArray("items");
+        if (entries == null || entries.length() == 0) { call.resolve(); return; }
+        withController(call, controller -> {
+            java.util.ArrayList<MediaItem> items = new java.util.ArrayList<>();
+            try {
+                for (int i = 0; i < entries.length(); i++) {
+                    org.json.JSONObject entry = entries.getJSONObject(i);
+                    String uri = entry.optString("uri", "");
+                    if (uri.isEmpty()) continue;
+                    Uri source = Uri.parse(uri);
+                    if (source.getScheme() == null) source = Uri.fromFile(new File(uri));
+                    MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                        .setTitle(entry.optString("title", "TOC"))
+                        .setArtist(entry.optString("artist", ""));
+                    String cover = entry.optString("cover", "");
+                    if (!cover.isEmpty()) {
+                        Uri artwork = Uri.parse(cover);
+                        if (artwork.getScheme() != null) metadata.setArtworkUri(artwork);
+                    }
+                    items.add(new MediaItem.Builder()
+                        .setMediaId(entry.optString("mediaId", "toc:" + i))
+                        .setUri(source)
+                        .setMediaMetadata(metadata.build())
+                        .build());
+                }
+                if (!items.isEmpty()) controller.addMediaItems(items);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("TocMedia: fila inválida");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void setModes(PluginCall call) {
+        int repeatMode = Math.max(Player.REPEAT_MODE_OFF, Math.min(Player.REPEAT_MODE_ALL,
+            call.getInt("repeatMode", Player.REPEAT_MODE_OFF)));
+        boolean shuffle = call.getBoolean("shuffle", false);
+        MediaController current = mediaController;
+        if (current != null) MAIN_EXECUTOR.execute(() -> {
+            current.setRepeatMode(repeatMode);
+            current.setShuffleModeEnabled(shuffle);
+        });
+        call.resolve();
     }
 
     @PluginMethod
@@ -231,6 +293,11 @@ public class TocMediaPlugin extends Plugin {
         state.put("ready", MediaPlaybackService.playerIsReady);
         state.put("userWantsPlay", MediaPlaybackService.userWantsPlay);
         state.put("failed", MediaPlaybackService.playerFailed);
+        state.put("mediaId", MediaPlaybackService.playerMediaId);
+        state.put("mediaUri", MediaPlaybackService.playerMediaUri);
+        state.put("title", MediaPlaybackService.lastTitle);
+        state.put("artist", MediaPlaybackService.lastArtist);
+        state.put("cover", MediaPlaybackService.playerArtworkUri);
         call.resolve(state);
     }
 
@@ -287,6 +354,11 @@ public class TocMediaPlugin extends Plugin {
         state.put("ready", ready);
         state.put("userWantsPlay", userWantsPlay);
         state.put("failed", failed);
+        state.put("mediaId", MediaPlaybackService.playerMediaId);
+        state.put("mediaUri", MediaPlaybackService.playerMediaUri);
+        state.put("title", MediaPlaybackService.lastTitle);
+        state.put("artist", MediaPlaybackService.lastArtist);
+        state.put("cover", MediaPlaybackService.playerArtworkUri);
         try { p.notifyListeners("nativePlaybackState", state); } catch (Exception ignored) {}
     }
 
