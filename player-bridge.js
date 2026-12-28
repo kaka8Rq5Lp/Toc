@@ -27,9 +27,16 @@
   function uid() { return 'x' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
   function esc(s) { return (s || '').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   var toastNode = null, toastTimer = null, toastHideTimer = null;
+  var lastToastMessage = '', lastToastAt = 0;
   function toast(msg) {
     try {
       if (!document.body) return;
+      msg = String(msg || '');
+      var now = Date.now();
+      /* Evita repetir o mesmo aviso quando vários callbacks de áudio falham juntos. */
+      if (msg && msg === lastToastMessage && now - lastToastAt < 4000) return;
+      lastToastMessage = msg;
+      lastToastAt = now;
       if (!toastNode || !document.body.contains(toastNode)) {
         toastNode = document.createElement('div');
         toastNode.id = 'toc-toast';
@@ -40,7 +47,7 @@
       }
       if (toastTimer) clearTimeout(toastTimer);
       if (toastHideTimer) clearTimeout(toastHideTimer);
-      toastNode.textContent = String(msg || '');
+      toastNode.textContent = msg;
       toastNode.style.opacity = '1';
       toastNode.style.transform = 'translate(-50%,0)';
       toastTimer = setTimeout(function () {
@@ -1630,7 +1637,7 @@
     var liveKey = trackKey({ kind: 'web', ref: ref }) || wkey;
     assignSrc('', liveKey);
     if (raw) {
-      if (!silentResolve && !isDirectAudioUrl(raw) && !/\/catalog\/|\/audio\//i.test(raw)) {
+      if (!nativeAndroid && !silentResolve && !isDirectAudioUrl(raw) && !/\/catalog\/|\/audio\//i.test(raw)) {
         try { toast('A preparar áudio…'); } catch (eT) {}
       }
       TOCForeground.setUserWantsPlay(true);

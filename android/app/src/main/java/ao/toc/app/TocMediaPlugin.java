@@ -1,13 +1,10 @@
 package ao.toc.app;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.util.Base64;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -53,46 +50,79 @@ public class TocMediaPlugin extends Plugin {
 
     private interface ControllerAction { void run(MediaController controller); }
 
-    private void withController(PluginCall call, ControllerAction action) {
-        Context ctx = getContext();
-        if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
-        ListenableFuture<MediaController> future;
-        synchronized (controllerLock) {
-            if (mediaController != null) {
-                MediaController current = mediaController;
-                MAIN_EXECUTOR.execute(() -> action.run(current));
-                return;
-            }
-            if (controllerFuture == null) {
-                SessionToken token = new SessionToken(ctx,
-                    new ComponentName(ctx, MediaPlaybackService.class));
-                controllerFuture = new MediaController.Builder(ctx, token).buildAsync();
-            }
-            future = controllerFuture;
+    private static void runOnMain(Runnable runnable) {
+        if (Looper.myLooper() == Looper.getMainLooper()) runnable.run();
+        else MAIN_EXECUTOR.execute(runnable);
+    }
+
+    private static void runControllerAction(PluginCall call, ControllerAction action, MediaController controller) {
+        try {
+            action.run(controller);
+        } catch (Exception e) {
+            try { call.reject("TocMedia: player nativo indisponível"); } catch (Exception ignored) {}
         }
-        future.addListener(() -> {
-            try {
-                MediaController current = future.get();
+    }
+
+    private void withController(PluginCall call, ControllerAction action) {
+        try {
+            Context ctx = getContext();
+            if (ctx == null) { call.reject("TocMedia: sem contexto"); return; }
+            ListenableFuture<MediaController> future;
+            synchronized (controllerLock) {
+                if (mediaController != null) {
+                    MediaController current = mediaController;
+                    MAIN_EXECUTOR.execute(() -> runControllerAction(call, action, current));
+                    return;
+                }
+                if (controllerFuture == null) {
+                    Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+                    SessionToken token = new SessionToken(appCtx,
+                        new ComponentName(appCtx, MediaPlaybackService.class));
+                    /* A main thread é a application thread do controller: os métodos do
+                       MediaController (chamados via MAIN_EXECUTOR) e os callbacks do
+                       Player.Listener correm todos no looper principal. Criar o builder na
+                       thread de plugins do Capacitor sem isto prende-o ao looper errado e
+                       todas as chamadas lançam IllegalStateException ("wrong thread"). */
+                    controllerFuture = new MediaController.Builder(appCtx, token)
+                        .setApplicationLooper(Looper.getMainLooper())
+                        .buildAsync();
+                }
+                future = controllerFuture;
+            }
+            future.addListener(() -> {
+                MediaController current;
+                try {
+                    current = future.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    synchronized (controllerLock) { if (controllerFuture == future) controllerFuture = null; }
+                    try { call.reject("TocMedia: ligação ao player interrompida"); } catch (Exception ignored) {}
+                    return;
+                } catch (ExecutionException | RuntimeException e) {
+                    synchronized (controllerLock) { if (controllerFuture == future) controllerFuture = null; }
+                    try { call.reject("TocMedia: player nativo indisponível"); } catch (Exception ignored) {}
+                    return;
+                }
                 synchronized (controllerLock) {
                     mediaController = current;
                     if (!controllerListenerAttached) {
-                        current.addListener(new Player.Listener() {
-                            @Override public void onEvents(Player player, Player.Events events) {
-                                syncControllerState(player, true);
-                            }
-                        });
                         controllerListenerAttached = true;
+                        try {
+                            current.addListener(new Player.Listener() {
+                                @Override public void onEvents(Player player, Player.Events events) {
+                                    try { syncControllerState(player, true); } catch (Exception ignored) {}
+                                }
+                            });
+                        } catch (Exception e) {
+                            controllerListenerAttached = false;
+                        }
                     }
                 }
-                action.run(current);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                call.reject("TocMedia: ligação ao player interrompida");
-            } catch (ExecutionException | RuntimeException e) {
-                synchronized (controllerLock) { controllerFuture = null; }
-                call.reject("TocMedia: player nativo indisponível");
-            }
-        }, MAIN_EXECUTOR);
+                runControllerAction(call, action, current);
+            }, MAIN_EXECUTOR);
+        } catch (Exception e) {
+            try { call.reject("TocMedia: player nativo indisponível"); } catch (Exception ignored) {}
+        }
     }
 
     private static void syncControllerState(Player player, boolean emit) {
@@ -113,9 +143,11 @@ public class TocMediaPlugin extends Plugin {
             }
         }
         MediaMetadata metadata = player.getMediaMetadata();
-        MediaPlaybackService.lastTitle = metadata.title != null ? metadata.title.toString() : "TOC";
-        MediaPlaybackService.lastArtist = metadata.artist != null ? metadata.artist.toString() : "";
-        MediaPlaybackService.playerArtworkUri = metadata.artworkUri != null ? metadata.artworkUri.toString() : "";
+        if (metadata != null) {
+            MediaPlaybackService.lastTitle = metadata.title != null ? metadata.title.toString() : "TOC";
+            MediaPlaybackService.lastArtist = metadata.artist != null ? metadata.artist.toString() : "";
+            MediaPlaybackService.playerArtworkUri = metadata.artworkUri != null ? metadata.artworkUri.toString() : "";
+        }
         if (emit) {
             emitPlaybackState(MediaPlaybackService.playerPosition, MediaPlaybackService.playerDuration,
                 MediaPlaybackService.playerIsPlaying, MediaPlaybackService.playerIsReady,
@@ -126,20 +158,6 @@ public class TocMediaPlugin extends Plugin {
     @Override
     public void load() {
         instance = this;
-        /* Android 13+: sem POST_NOTIFICATIONS a notificação de media (com o
-           botão Pausar) não aparece — pede uma vez, no arranque da app. */
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                Context ctx = getContext();
-                if (ctx != null && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                        != PackageManager.PERMISSION_GRANTED) {
-                    Activity act = getActivity();
-                    if (act != null) {
-                        act.requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 7331);
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
     }
 
     @PluginMethod
@@ -362,8 +380,10 @@ public class TocMediaPlugin extends Plugin {
         boolean shuffle = call.getBoolean("shuffle", false);
         MediaController current = mediaController;
         if (current != null) MAIN_EXECUTOR.execute(() -> {
-            current.setRepeatMode(repeatMode);
-            current.setShuffleModeEnabled(shuffle);
+            try {
+                current.setRepeatMode(repeatMode);
+                current.setShuffleModeEnabled(shuffle);
+            } catch (Exception ignored) {}
         });
         call.resolve();
     }
@@ -372,7 +392,9 @@ public class TocMediaPlugin extends Plugin {
     public void pause(PluginCall call) {
         MediaPlaybackService.userWantsPlay = false;
         MediaController current = mediaController;
-        if (current != null) MAIN_EXECUTOR.execute(current::pause);
+        if (current != null) MAIN_EXECUTOR.execute(() -> {
+            try { current.pause(); } catch (Exception ignored) {}
+        });
         call.resolve();
     }
 
@@ -380,7 +402,9 @@ public class TocMediaPlugin extends Plugin {
     public void seek(PluginCall call) {
         long position = Math.max(0L, call.getLong("position", 0L));
         MediaController current = mediaController;
-        if (current != null) MAIN_EXECUTOR.execute(() -> current.seekTo(position));
+        if (current != null) MAIN_EXECUTOR.execute(() -> {
+            try { current.seekTo(position); } catch (Exception ignored) {}
+        });
         call.resolve();
     }
 
@@ -510,7 +534,11 @@ public class TocMediaPlugin extends Plugin {
             mediaController = null;
             controllerListenerAttached = false;
         }
-        if (future != null) MediaController.releaseFuture(future);
+        if (future != null) {
+            runOnMain(() -> {
+                try { MediaController.releaseFuture(future); } catch (Exception ignored) {}
+            });
+        }
         super.handleOnDestroy();
     }
 }

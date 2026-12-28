@@ -278,9 +278,11 @@ public class MediaPlaybackService extends MediaSessionService {
                 }
             }
             MediaMetadata metadata = p.getMediaMetadata();
-            if (metadata.title != null) lastTitle = metadata.title.toString();
-            if (metadata.artist != null) lastArtist = metadata.artist.toString();
-            if (metadata.artworkUri != null) playerArtworkUri = metadata.artworkUri.toString();
+            if (metadata != null) {
+                if (metadata.title != null) lastTitle = metadata.title.toString();
+                if (metadata.artist != null) lastArtist = metadata.artist.toString();
+                if (metadata.artworkUri != null) playerArtworkUri = metadata.artworkUri.toString();
+            }
         }
         TocMediaPlugin.emitPlaybackState(
             playerPosition, playerDuration, playerIsPlaying, playerIsReady,
