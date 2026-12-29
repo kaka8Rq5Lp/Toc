@@ -117,15 +117,13 @@ public class MediaPlaybackService extends MediaSessionService {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build();
         player.setHandleAudioBecomingNoisy(true);
-        /* handleAudioFocus=false: a música do TOC não pára quando outra app
-           (vídeo, notificação, chamada, outro player) ganha foco de áudio;
-           o utilizador controla play/pause só pelo próprio player. */
+        /* Deixa o Android gerir foco de áudio, chamadas e outros players. */
         player.setAudioAttributes(
             new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build(),
-            false
+            true
         );
         player.addListener(new Player.Listener() {
             @Override
