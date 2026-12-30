@@ -142,6 +142,7 @@
   var frzPrev = -1;
   var PD = null;
   var currentKey = ''; // chave da faixa realmente carregada em SND (D:/L:/W:)
+  var _sndDurKey = ''; // chave para a qual SND.duration já é válida (evita duração da faixa anterior)
   var playGen = 0; // token: invalida procuras do catálogo/assignSrc atrasados ao mudar de faixa
   var reactM = true; // espelho do estado "a tocar" do botão play do React (useState(!0))
   var now = { title: 'TOC', artist: 'Pronto a tocar', cover: '' }; // o que está a sair nas colunas
@@ -671,6 +672,7 @@
   }
   function stopAudioNow() {
     playGen++; /* mata resolves pendentes desta geração */
+    _sndDurKey = '';
     try { lastStopT = Date.now(); } catch (eLT) {}
     try { ytStop(); } catch (eY) {}
     try { SND.pause(); } catch (e) {}
@@ -683,7 +685,15 @@
     try { paintBar(); } catch (e) {}
   }
   function nowCur() { return ytOn ? ytCur : (SND.currentTime || 0); }
-  function nowDur() { return ytOn ? ytDur : (SND.duration || 0); }
+  function nowDur() {
+    if (ytOn) return ytDur;
+    if (nativeAndroid) return SND.duration || 0;
+    if (!SND || !SND.src) return 0;
+    if (SND.readyState < 1) return 0;
+    if (_sndDurKey !== currentKey) return 0;
+    var d = Number(SND.duration);
+    return isFinite(d) && d > 0 ? d : 0;
+  }
   function nowPaused() { return ytOn ? ytPaused : !!SND.paused; }
   function assignSrc(src, key) {
     try {
@@ -703,8 +713,11 @@
         return;
       }
       if (SND.src !== src) {
+        _sndDurKey = '';
         try { SND.currentTime = 0; } catch (e0) {}
         SND.src = src;
+      } else if (SND.readyState >= 1 && isFinite(SND.duration) && SND.duration > 0) {
+        _sndDurKey = key || '';
       }
       currentKey = key || '';
     } catch (e) {}
@@ -791,15 +804,21 @@
   });
   window.tocBridgeV = 123; /* layout periódico + seek cola na hora */
 
-  function setNow(title, artist, cover, local, knownDur) {
-    now = { title: title || '?', artist: artist || '', cover: cover || '' };
-    window.__tocNow = { title: now.title, artist: now.artist, cover: now.cover, duration: (nativeAndroid ? 0 : SND.duration) || knownDur || 0 };
+  function setNow(title, artist, cover, local, knownDur, keepLyrics) {
+    var nextTitle = title || '?', nextArtist = artist || '';
+    var sameTrack = !!(now && now.title === nextTitle && now.artist === nextArtist);
+    now = { title: nextTitle, artist: nextArtist, cover: cover || '' };
+    var d0 = Number(knownDur) || 0;
+    if (nativeAndroid && !d0) d0 = Number(nativeState.duration) || 0;
+    window.__tocNow = { title: now.title, artist: now.artist, cover: now.cover, duration: d0 };
     window.__tocNowLocal = !!local;
-    fetchLyrics(now.title, now.artist, knownDur);
+    if (!(keepLyrics && sameTrack)) fetchLyrics(now.title, now.artist, knownDur);
     msMeta(now.title, now.artist, now.cover);
     TOCForeground.sync(); /* nova faixa: reenvia estado/metadados ao adaptador da plataforma */
     try { document.title = '▶ ' + now.title + ' — TOC'; } catch (e) {}
     paintBar();
+    try { ensureNowPlayingTitle(); } catch (eNT) {}
+    setTimeout(function () { try { ensureNowPlayingTitle(); } catch (eNT2) {} }, 160);
   }
   function splitArtistTitle(nm) {
     nm = (nm || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim();
@@ -1051,12 +1070,13 @@
   /* sem botões: 100% automático (pedido). Remove bolha antiga se existir de cache. */
   try { var _oldSync = document.getElementById('toc-lyr-sync'); if (_oldSync) _oldSync.remove(); } catch (e) {}
   function fetchLyrics(title, artist, knownDur) {
+    var myReq = ++lyrReq;
     pendingLyrics = null;
     window.tocLyrics = null; window.tocLyricTimes = null; window.tocLyricIndex = null; window.tocLyricIndexEnd = null; window.tocLyricApprox = false;
     lastLyrScroll = -1;
-    if (!title || title === 'TOC') return;
+    try { snapLyricTop(); } catch (eST) {}
+    if (!title || title === 'TOC') { lyrFetchedDur = 0; return; }
     artist = (artist || '').replace(/Biblioteca • offline/i, '').trim();
-    var myReq = ++lyrReq;
     /* dur=0 = desconhecida (neutra). NUNCA usa SND.duration aqui: no setNow ainda é da faixa ANTERIOR */
     var dur = Math.round(knownDur || 0);
     lyrFetchedDur = dur;
@@ -1566,7 +1586,7 @@
       TOCForeground.setUserWantsPlay(true);
       try { ytStop(); } catch (e) {}
       stopAudioNow();
-      now = { title: t.title, artist: t.artist || '', cover: t.cover || t.thumbnail || catalogCoverFor(t) || '' };
+      setNow(t.title || 'TOC', t.artist || '', t.cover || t.thumbnail || catalogCoverFor(t) || '', false, Number(t.duration) || 0);
       assignSrc(t.src || t.url, trackKey(t));
       SND.play().catch(function () {});
       try { syncReactPlayIcon(); } catch (e) {}
@@ -1648,8 +1668,9 @@
     mode = 'sheet';
     TOCForeground.setUserWantsPlay(true);
     if (queue && queue.length) setQueue(queue, qi, qname, { kind: 'web', ref: ref });
-    var wkey = trackKey({ kind: 'web', ref: ref });
     var myGen = playGen;
+    /* metadados e letra mudam JÁ (mesmo antes da resolução assíncrona no catálogo) */
+    setNow(ref.title || 'TOC', ref.uploader || '', ref.thumbnail || '', false, Number(ref.duration) || 0);
     openNowPlayingView();
     function startCatalogTrack(hit) {
       if (myGen !== playGen) return;
@@ -1662,7 +1683,8 @@
       ref.source = 'catalog';
       ref.duration = Number(hit.duration) || Number(ref.duration) || 0;
       ref.thumbnail = hit.cover || hit.thumbnail || catalogCoverFor(hit) || '';
-      setNow(ref.title, ref.uploader, ref.thumbnail, false, ref.duration);
+      var wkey = trackKey({ kind: 'web', ref: ref });
+      setNow(ref.title, ref.uploader, ref.thumbnail, false, ref.duration, true);
       try { webAdd({ kind: 'web', ref: { title: ref.title, uploader: ref.uploader, thumbnail: ref.thumbnail, url: src, original_url: src, source: 'catalog', duration: ref.duration } }); } catch (e) {}
       try { if (typeof renderLibPanel === 'function') renderLibPanel(); } catch (e) {}
       try { renderSheet(); } catch (e) {}
@@ -1671,7 +1693,7 @@
         return;
       }
       assignSrc(src, wkey);
-      SND.play().catch(function () { toast('Carrega play para ouvir'); });
+      SND.play().catch(function () {});
     }
     var exact = catalogMatchUrl(ref.url || ref.original_url || '');
     if (exact) startCatalogTrack(exact);
@@ -1769,7 +1791,7 @@
   function failPause(msg) {
     try { TOCForeground.setUserWantsPlay(false); } catch (e1) {}
     try { setMsState('paused'); } catch (e2) {}
-    try { toast(msg); } catch (e3) {}
+    /* sem notificações de erro (YouTube/catálogo): o player apenas pausa em silêncio */
     try { paintBar(); } catch (e4) {}
   }
   SND.addEventListener('error', function () {
@@ -1826,7 +1848,7 @@
     try {
       var st = window.__tocState;
       st.cur = SND.currentTime || 0;
-      st.dur = SND.duration || st.dur || 0;
+      st.dur = nowDur() || st.dur || 0;
       st.paused = !!SND.paused;
       /* salto (avançar/recuar/repeat): cola logo na linha certa, sem arrastar */
       var jumped = Math.abs(st.cur - _prevAudioT) > 2;
@@ -1850,11 +1872,15 @@
     } catch (e) {}
   });
   SND.addEventListener('durationchange', function () {
-    try { window.__tocState.dur = SND.duration || 0; } catch (e) {}
+    try {
+      if (SND.readyState >= 1 && isFinite(SND.duration) && SND.duration > 0) _sndDurKey = currentKey;
+      window.__tocState.dur = nowDur() || (window.__tocNow && window.__tocNow.duration) || 0;
+    } catch (e) {}
   });
   SND.addEventListener('loadedmetadata', function () {
     try {
-      window.__tocState.dur = SND.duration || 0;
+      if (isFinite(SND.duration) && SND.duration > 0) _sndDurKey = currentKey;
+      window.__tocState.dur = nowDur() || SND.duration || 0;
       try {
         if (currentKey && currentKey.charAt(0) === 'L' && SND.duration && typeof durCache !== 'undefined') {
           var _dl = currentKey.slice(2);
@@ -3391,18 +3417,12 @@
   }
   /* Overview: título da música no cabeçalho (onde diz AGORA A TOCAR).
      O React só escreve esse texto estático no mount, por isso a cópia sobrevive. */
-  var _npTitleLast = 0;
   function ensureNowPlayingTitle() {
     try {
-      var t = Date.now();
-      if (t - _npTitleLast < 2000) return;
-      _npTitleLast = t;
       var root = rootEl();
       if (!root) return;
       var wrap = root.querySelector('div[class*="max-w-[560px]"][class*="mx-auto"]');
       if (!wrap) return;
-      var h1 = wrap.querySelector('h1');
-      if (!h1) return;
       var all = wrap.querySelectorAll('div,span');
       var label = null;
       for (var i = 0; i < all.length; i++) {
@@ -3411,7 +3431,11 @@
             ((s.textContent || '').trim() === 'AGORA A TOCAR' && s.children.length === 0)) { label = s; break; }
       }
       if (!label) return;
-      var title = (h1.textContent || '').trim();
+      var title = (now && now.title) ? String(now.title).trim() : '';
+      if (!title || title === 'TOC') {
+        var h1 = wrap.querySelector('h1');
+        title = h1 ? (h1.textContent || '').trim() : '';
+      }
       if (!title) return;
       if (label.textContent !== title) label.textContent = title;
       label.setAttribute('data-toc-song', '1');
