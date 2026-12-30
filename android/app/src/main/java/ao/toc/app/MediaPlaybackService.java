@@ -21,6 +21,7 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 
@@ -109,7 +110,12 @@ public class MediaPlaybackService extends MediaSessionService {
             .setAllowCrossProtocolRedirects(true);
         DataSource.Factory baseFactory = new DefaultDataSource.Factory(this, httpFactory);
         DataSource.Factory resolvingFactory = new ResolvingDataSource.Factory(baseFactory, resolver);
-        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this);
+        /* Vários mp3 do catálogo não têm seek table (Xing/Info): sem isto o
+           extrator marca o ficheiro como NÃO seeking e qualquer avanço/recuo
+           da linha recomeça do 0:00. Constant-bitrate seeking torna-os seeking. */
+        DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory();
+        extractorsFactory.setConstantBitrateSeekingEnabled(true);
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this, extractorsFactory);
         mediaSourceFactory.setDataSourceFactory(resolvingFactory);
 
         player = new ExoPlayer.Builder(this)
@@ -176,6 +182,18 @@ public class MediaPlaybackService extends MediaSessionService {
                     if (artist != null) lastArtist = artist.toString();
                 }
                 playerFailed = false;
+                publishState();
+            }
+
+            @Override
+            public void onMediaMetadataChanged(MediaMetadata metadata) {
+                /* durante a transição o getMediaMetadata() pode devolver ainda a
+                   faixa ANTERIOR; aqui os metadados já são da faixa atual */
+                if (metadata != null) {
+                    if (metadata.title != null) lastTitle = metadata.title.toString();
+                    if (metadata.artist != null) lastArtist = metadata.artist.toString();
+                    if (metadata.artworkUri != null) playerArtworkUri = metadata.artworkUri.toString();
+                }
                 publishState();
             }
 
@@ -275,7 +293,9 @@ public class MediaPlaybackService extends MediaSessionService {
                     playerMediaUri = item.localConfiguration.uri.toString();
                 }
             }
-            MediaMetadata metadata = p.getMediaMetadata();
+            /* item.mediaMetadata é estático do item atual; getMediaMetadata() pode
+               ainda devolver a faixa ANTERIOR durante a transição (título velho). */
+            MediaMetadata metadata = (item != null) ? item.mediaMetadata : p.getMediaMetadata();
             if (metadata != null) {
                 if (metadata.title != null) lastTitle = metadata.title.toString();
                 if (metadata.artist != null) lastArtist = metadata.artist.toString();

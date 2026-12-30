@@ -142,7 +142,9 @@ public class TocMediaPlugin extends Plugin {
                 MediaPlaybackService.playerMediaUri = currentItem.localConfiguration.uri.toString();
             }
         }
-        MediaMetadata metadata = player.getMediaMetadata();
+        /* item.mediaMetadata é estático do item atual; getMediaMetadata() pode
+           ainda devolver a faixa ANTERIOR durante a transição (título velho). */
+        MediaMetadata metadata = (currentItem != null) ? currentItem.mediaMetadata : player.getMediaMetadata();
         if (metadata != null) {
             MediaPlaybackService.lastTitle = metadata.title != null ? metadata.title.toString() : "TOC";
             MediaPlaybackService.lastArtist = metadata.artist != null ? metadata.artist.toString() : "";

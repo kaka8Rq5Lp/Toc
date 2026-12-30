@@ -1,6 +1,6 @@
-/* TOC service worker v149 */
-const CACHE = 'toc-v131';
-const ASSETS = ['./', './index.html', './styles.css?v=5', './bundle.js?v=29', './links.js?v=6', './install.js?v=4', './player-bridge.js?v=150', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+/* TOC service worker v150 */
+const CACHE = 'toc-v132';
+const ASSETS = ['./', './index.html', './styles.css?v=5', './bundle.js?v=29', './links.js?v=6', './install.js?v=4', './player-bridge.js?v=151', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE).then((c) => Promise.all(ASSETS.map((u) =>

@@ -304,10 +304,13 @@
         else { sheetQi = nextIndex; activeQueued = null; }
         pushRecent(nextTrack);
         var nm = nativeTrackMeta(nextTrack);
-        setNow(st.title || nm.title || 'TOC',
-          st.artist || nm.artist || '',
-          st.cover || nm.cover || '',
-          nextTrack.kind === 'local', nativeState.duration);
+        /* metadados da própria fila: o getMediaMetadata() do ExoPlayer pode
+           ainda devolver a faixa ANTERIOR durante a transição (título velho) */
+        var qd = Number(nextTrack.duration || (nextTrack.ref && nextTrack.ref.duration) || 0) || nativeState.duration;
+        setNow(nm.title || st.title || 'TOC',
+          nm.artist || st.artist || '',
+          nm.cover || '',
+          nextTrack.kind === 'local', qd);
       } else if (st.title) {
         setNow(st.title, st.artist || '', st.cover || '', false, nativeState.duration);
       }
@@ -3221,11 +3224,75 @@
       try { SND.volume = Math.min(1, Math.max(0, ((e.clientX - r.left) / r.width))); paintBar(); } catch (x) {}
     };
   }
+  /* Pré-visualiza a faixa seguinte/anterior na ordem real da fila nativa
+     (sem shuffle: com shuffle a ordem é do ExoPlayer e o evento corrige). */
+  function nativeStepPreview(dir) {
+    try {
+      if (dir > 0) {
+        if (upNext.length) return { t: upNext[0], fromQueue: false };
+        if (sheetQueue.length) {
+          var n = sheetQi + 1;
+          if (n >= sheetQueue.length) {
+            if (repeatMode === 'off') return null;
+            n = 0;
+          }
+          return { t: sheetQueue[n], index: n, fromQueue: true };
+        }
+        return null;
+      }
+      if (dir < 0) {
+        if (activeQueued && sheetQueue.length && sheetQi >= 0 && sheetQi < sheetQueue.length) {
+          return { t: sheetQueue[sheetQi], index: sheetQi, fromQueue: true };
+        }
+        if (sheetQueue.length) {
+          var pIdx = sheetQi - 1;
+          if (pIdx < 0) {
+            if (repeatMode === 'off') return null;
+            pIdx = sheetQueue.length - 1;
+          }
+          return { t: sheetQueue[pIdx], index: pIdx, fromQueue: true };
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  /* UI imediata ao avançar/recuar: título, capa, duração e letra da própria
+     faixa já no clique, sem esperar pelo evento do ExoPlayer. */
+  function nativePreviewTrack(pv) {
+    try {
+      if (!pv || !pv.t) return;
+      if (pv.fromQueue) { sheetQi = pv.index; activeQueued = null; }
+      else {
+        var ui = -1;
+        for (var i = 0; i < upNext.length; i++) if (upNext[i] === pv.t || trackKey(upNext[i]) === trackKey(pv.t)) { ui = i; break; }
+        if (ui >= 0) upNext.splice(ui, 1);
+        activeQueued = pv.t;
+      }
+      var t = pv.t;
+      var meta = nativeTrackMeta(t);
+      var key = trackKey(t);
+      var dur = Number(t.duration || (t.ref && t.ref.duration) || 0) || 0;
+      currentKey = key;
+      nativeState.mediaId = key;
+      nativeState.ready = false;
+      nativeState.duration = dur;
+      nativeState.position = 0;
+      window.__tocState.cur = 0;
+      window.__tocState.dur = dur;
+      window.__tocState.paused = false;
+      nativeAwaitKey = key;
+      nativeAwaitAt = Date.now();
+      pushRecent(t);
+      setNow(meta.title || 'TOC', meta.artist || '', meta.cover || '', t.kind === 'local', dur);
+    } catch (e) {}
+  }
   function engNext() {
     if (nativeAndroid && nativeState.active && nativeState.mediaId) {
       var plug = nativePlugin();
       if (plug && plug.next) {
         TOCForeground.setUserWantsPlay(true);
+        /* já mostra a faixa seguinte (título/capa/letra) — o evento nativo confirma */
+        if (!shuffleOn) { var pvN = nativeStepPreview(1); if (pvN) nativePreviewTrack(pvN); }
         try { Promise.resolve(plug.next()).catch(function () {}); } catch (eN) {}
         paintBar();
         return;
@@ -3237,6 +3304,17 @@
     if (nativeAndroid && nativeState.active && nativeState.mediaId) {
       var plug = nativePlugin();
       if (plug && plug.prev) {
+        if (!shuffleOn && (nativeState.position || 0) > 3) {
+          /* como na web: passados 3s, recomeça a faixa atual em vez de recuar */
+          nativePendingPos = 0;
+          try { TOCForeground.seek(0); } catch (eS) {}
+          nativeState.position = 0;
+          window.__tocState.cur = 0;
+          try { updateLyricIndex(); } catch (eU) {}
+          try { paintBar(); } catch (eP0) {}
+          return;
+        }
+        if (!shuffleOn) { var pvP = nativeStepPreview(-1); if (pvP) nativePreviewTrack(pvP); }
         try { Promise.resolve(plug.prev()).catch(function () {}); } catch (eP) {}
         paintBar();
         return;
