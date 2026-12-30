@@ -615,11 +615,29 @@
   }
   window.__tocSeek = function (sec) {
     try {
-      if (ytOn) return ytSeek(sec);
+      var duration = Number(nowDur()) || Number(window.__tocNow && window.__tocNow.duration) || 0;
+      if (!isFinite(duration) || duration <= 0) return false;
+      var target = Math.max(0, Math.min(duration - Math.min(1, duration * 0.01), Number(sec) || 0));
+      if (ytOn) return ytSeek(target);
+      if (nativeAndroid) {
+        nativePendingPos = target;
+        TOCForeground.seek(target);
+        nativeState.position = target;
+        window.__tocState.cur = target;
+        try { paintBar(); } catch (eP) {}
+        return true;
+      }
       if (!SND.duration) return false;
-      SND.currentTime = Math.min(SND.duration - 1, Math.max(0, sec || 0));
+      SND.currentTime = target;
       return true;
     } catch (e) { return false; }
+  };
+  window.__tocSeekRatio = function (ratio) {
+    var fraction = Number(ratio);
+    if (!isFinite(fraction)) return false;
+    fraction = Math.max(0, Math.min(1, fraction));
+    var duration = Number(nowDur()) || Number(window.__tocNow && window.__tocNow.duration) || 0;
+    return duration > 0 ? window.__tocSeek(fraction * duration) : false;
   };
   function trackKey(t) {
     if (!t) return '';
@@ -2074,6 +2092,9 @@
   try { coverSearch = JSON.parse(localStorage.getItem('toc.covers') || '{}') || {}; } catch (e) { coverSearch = {}; }
   var catalogArtworkCache = {};
   try { catalogArtworkCache = JSON.parse(localStorage.getItem('toc.catalog.covers') || '{}') || {}; } catch (e) { catalogArtworkCache = {}; }
+  function isOfficialCatalogArtwork(url) {
+    return /^https:\/\/(?:[a-z0-9-]+\.)?(?:dzcdn\.net|mzstatic\.com)\//i.test(String(url || '').trim());
+  }
   function saveCoverSearch() { try { localStorage.setItem('toc.covers', JSON.stringify(coverSearch)); } catch (e) {} }
   function saveCatalogArtworkCache() { try { localStorage.setItem('toc.catalog.covers', JSON.stringify(catalogArtworkCache)); } catch (e) {} }
   function coverFor(lid, title) {
@@ -2266,7 +2287,6 @@
       for (var m = 0; m < imgs.length; m++) {
         var im = imgs[m];
         var cur = im.getAttribute('src') || '';
-        if (cur && cur.indexOf('toca_logo') === -1 && cur.indexOf('toc_slogan_5.png') === -1 && cur.indexOf('unsplash') === -1) continue;
         var card = im.closest ? im.closest('div[class*="cursor-pointer"]') : null;
         var scope = card ? card.textContent : ((im.parentElement && im.parentElement.parentElement) ? im.parentElement.parentElement.textContent : '');
         var n = norm(scope || '');
@@ -2306,14 +2326,14 @@
     catalogArtworkBusy = true;
     var active = 0;
     function pump() {
-      while (active < 3 && catalogArtworkPending.length) {
+      while (active < 5 && catalogArtworkPending.length) {
         (function (c) {
           active++;
           var query = '/api/catalog/artwork?title=' + encodeURIComponent(c.title || '') +
             '&artist=' + encodeURIComponent(c.artist || '') + '&album=' + encodeURIComponent(c.album || '');
           fetchJsonTimed(api(query), 12000).then(function (d) {
             var cover = String(d && d.url || '').trim();
-            if (!cover) return;
+            if (!isOfficialCatalogArtwork(cover)) return;
             var id = String(c.id || '');
             c.cover = cover;
             if (id) catalogArtworkCache[id] = cover;
@@ -2346,6 +2366,7 @@
             queueCatalogArtworkPaint();
           }).catch(function () {}).then(function () {
             active--;
+            if (!catalogCoverFor(c)) catalogArtworkQueued[String(c.id || '')] = false;
             if (!catalogArtworkPending.length && !active) catalogArtworkBusy = false;
             pump();
           });
@@ -2355,6 +2376,9 @@
     }
     pump();
   }
+  setInterval(function () {
+    try { if (catalogAll.length) ensureCatalogCovers(catalogAll); } catch (e) {}
+  }, 5 * 60 * 1000);
   function trackName(t) {
     if (!t) return '?';
     if (t.kind === 'web') return (t.ref && t.ref.title ? t.ref.title + ' — ' + (t.ref.uploader || '') : 'Resultado web');
@@ -2448,7 +2472,9 @@
   function catalogCoverFor(c) {
     if (!c) return '';
     var id = String(c.id || '');
-    return c.cover || (id && catalogArtworkCache[id]) || '';
+    if (isOfficialCatalogArtwork(c.cover)) return c.cover;
+    var cached = id && catalogArtworkCache[id];
+    return isOfficialCatalogArtwork(cached) ? cached : '';
   }
   function catalogToResult(c) {
     var dur = Number(c.duration) || 0;
@@ -2493,8 +2519,9 @@
       return String(a.artist || '').localeCompare(String(b.artist || ''), 'pt') || String(a.title || '').localeCompare(String(b.title || ''), 'pt');
     });
     for (var ci = 0; ci < catalogAll.length; ci++) {
-      var c0 = catalogAll[ci], cKey = String(c0.id || '');
-      if (!c0.cover && cKey && catalogArtworkCache[cKey]) c0.cover = catalogArtworkCache[cKey];
+      var c0 = catalogAll[ci], cKey = String(c0.id || ''), cachedCover = cKey && catalogArtworkCache[cKey];
+      if (isOfficialCatalogArtwork(cachedCover)) c0.cover = cachedCover;
+      else if (!isOfficialCatalogArtwork(c0.cover)) c0.cover = '';
     }
     if (persist) catalogCacheSave(catalogAll);
     var changed = false;

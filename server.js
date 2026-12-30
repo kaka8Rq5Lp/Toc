@@ -490,8 +490,9 @@ async function catalogArtwork(title, artist, album) {
   try {
     const query = 'track:"' + title.replace(/["\\]/g, ' ') + '" artist:"' + artist.replace(/["\\]/g, ' ') + '"';
     const params = new URLSearchParams({ q: query, limit: '25' });
-    const r = await fetch('https://api.deezer.com/search?' + params.toString(), { signal: AbortSignal.timeout(6000) });
-    if (r.ok) {
+    let r = null;
+    try { r = await fetch('https://api.deezer.com/search?' + params.toString(), { signal: AbortSignal.timeout(6000) }); } catch (eD) {}
+    if (r && r.ok) {
       const data = await r.json();
       const candidates = (data && data.data) || [];
       let best = null;
@@ -507,25 +508,31 @@ async function catalogArtwork(title, artist, album) {
         const a = best.row.album || {};
         image = a.cover_xl || a.cover_big || a.cover_medium || '';
       }
-      if (!image) {
-        const ap = new URLSearchParams({ q: artist, limit: '10' });
-        const ar = await fetch('https://api.deezer.com/search/artist?' + ap.toString(), { signal: AbortSignal.timeout(5000) });
-        if (ar.ok) {
-          const ad = await ar.json();
-          const rows = (ad && ad.data) || [];
-          let bestArtist = null;
-          for (const row of rows) {
-            const score = artistSimScore(artist, row.name || '');
-            if (score < 0.88) continue;
-            if (!bestArtist || score > bestArtist.score) bestArtist = { row, score };
-          }
-          if (bestArtist) image = bestArtist.row.picture_xl || bestArtist.row.picture_big || bestArtist.row.picture_medium || '';
+    }
+    if (!image) {
+      const term = [artist, title, album].filter(Boolean).join(' ');
+      const ip = new URLSearchParams({ term, media: 'music', entity: 'song', limit: '25' });
+      const ir = await fetch('https://itunes.apple.com/search?' + ip.toString(), { signal: AbortSignal.timeout(6000) });
+      if (ir.ok) {
+        const idata = await ir.json();
+        let bestTrack = null;
+        for (const row of (idata && idata.results) || []) {
+          const ts = titleSimScore(title, row.trackName || '');
+          const as = artistSimScore(artist, row.artistName || '');
+          const als = album ? titleSimScore(album, row.collectionName || '') : 0;
+          if (ts < 0.58 || as < 0.72) continue;
+          const score = ts * 0.68 + as * 0.28 + als * 0.04;
+          if (!bestTrack || score > bestTrack.score) bestTrack = { row, score };
+        }
+        if (bestTrack) {
+          image = bestTrack.row.artworkUrl600 || bestTrack.row.artworkUrl100 || bestTrack.row.artworkUrl60 || '';
+          image = image.replace(/\/(\d+)x\1bb\./i, '/600x600bb.');
         }
       }
     }
   } catch (e) { /* artwork is optional; playback stays independent */ }
-  if (!/^https:\/\/(?:[a-z0-9-]+\.)?dzcdn\.net\//i.test(image)) image = '';
-  artworkCache.set(key, { url: image, until: Date.now() + (image ? 7 : 2) * 24 * 60 * 60 * 1000 });
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)?(?:dzcdn\.net|mzstatic\.com)\//i.test(image)) image = '';
+  artworkCache.set(key, { url: image, until: Date.now() + (image ? 7 * 24 * 60 * 60 * 1000 : 10 * 60 * 1000) });
   if (artworkCache.size > 2000) artworkCache.delete(artworkCache.keys().next().value);
   return image;
 }
