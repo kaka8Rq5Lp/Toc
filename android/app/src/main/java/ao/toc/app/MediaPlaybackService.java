@@ -323,10 +323,9 @@ public class MediaPlaybackService extends MediaSessionService {
         String artist = safe(uri.getQueryParameter("artist"));
         long dur = parseLong(uri.getQueryParameter("dur"));
 
-        if (isDirectAudioUrl(raw)) return raw;
         if (raw.isEmpty()) throw new IOException("Sem fonte de áudio");
 
-        String cacheKey = base + "|" + raw + "|" + title + "|" + artist + "|" + dur;
+        String cacheKey = "catalog-v2|" + base + "|" + raw + "|" + title + "|" + artist + "|" + dur;
         long now = System.currentTimeMillis();
         CachedUrl cached = streamCache.get(cacheKey);
         if (cached != null && cached.expiresAt > now) return cached.url;

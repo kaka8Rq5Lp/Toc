@@ -1,4 +1,4 @@
-/* TOC — servidor + API real (busca YouTube exacta + Archive/Jamendo/Deezer/iTunes; YouTube toca via IFrame no cliente). Zero deps. */
+/* TOC — servidor + API do catálogo próprio. Zero deps. */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -477,11 +477,80 @@ function searchCacheSet(q, results) {
   searchCache.set(String(q || '').toLowerCase(), { t: Date.now(), results });
   if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
 }
-/* URLs diretas licenciadas tocam sem "resolver" (sem voltas) */
-const DIRECT_RE = /archive\.org|jamendo\.com|dzcdn\.net|itunes\.apple\.com|audio-ssl\.itunes/i;
-function isDirectLicensed(u) { return DIRECT_RE.test(String(u || '')); }
-function isAudioUrl(u) {
-  return /^https?:\/\//i.test(String(u || '')) && /\.(mp3|m4a|aac|ogg|oga|wav|flac)(\?|#|$)/i.test(String(u || ''));
+const artworkCache = new Map();
+async function catalogArtwork(title, artist, album) {
+  title = String(title || '').trim();
+  artist = String(artist || '').trim();
+  album = String(album || '').trim();
+  if (!title || !artist) return '';
+  const key = normCat(title + '|' + artist + '|' + album);
+  const cached = artworkCache.get(key);
+  if (cached && cached.until > Date.now()) return cached.url;
+  let image = '';
+  try {
+    const query = 'track:"' + title.replace(/["\\]/g, ' ') + '" artist:"' + artist.replace(/["\\]/g, ' ') + '"';
+    const params = new URLSearchParams({ q: query, limit: '25' });
+    const r = await fetch('https://api.deezer.com/search?' + params.toString(), { signal: AbortSignal.timeout(6000) });
+    if (r.ok) {
+      const data = await r.json();
+      const candidates = (data && data.data) || [];
+      let best = null;
+      for (const row of candidates) {
+        const ts = titleSimScore(title, row.title || '');
+        const as = artistSimScore(artist, row.artist && row.artist.name || '');
+        const als = album ? titleSimScore(album, row.album && row.album.title || '') : 0;
+        if (ts < 0.58 || as < 0.72) continue;
+        const score = ts * 0.68 + as * 0.28 + als * 0.04;
+        if (!best || score > best.score) best = { row, score };
+      }
+      if (best) {
+        const a = best.row.album || {};
+        image = a.cover_xl || a.cover_big || a.cover_medium || '';
+      }
+      if (!image) {
+        const ap = new URLSearchParams({ q: artist, limit: '10' });
+        const ar = await fetch('https://api.deezer.com/search/artist?' + ap.toString(), { signal: AbortSignal.timeout(5000) });
+        if (ar.ok) {
+          const ad = await ar.json();
+          const rows = (ad && ad.data) || [];
+          let bestArtist = null;
+          for (const row of rows) {
+            const score = artistSimScore(artist, row.name || '');
+            if (score < 0.88) continue;
+            if (!bestArtist || score > bestArtist.score) bestArtist = { row, score };
+          }
+          if (bestArtist) image = bestArtist.row.picture_xl || bestArtist.row.picture_big || bestArtist.row.picture_medium || '';
+        }
+      }
+    }
+  } catch (e) { /* artwork is optional; playback stays independent */ }
+  if (!/^https:\/\/(?:[a-z0-9-]+\.)?dzcdn\.net\//i.test(image)) image = '';
+  artworkCache.set(key, { url: image, until: Date.now() + (image ? 7 : 2) * 24 * 60 * 60 * 1000 });
+  if (artworkCache.size > 2000) artworkCache.delete(artworkCache.keys().next().value);
+  return image;
+}
+async function catalogAudioSource(input) {
+  await catalogReady;
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  if (/youtube\.com|youtu\.be|youtube-nocookie\.com|googlevideo\.com/i.test(raw)) return '';
+  let rows = TOC_CATALOG;
+  if (TOC_USE_DB && TOC_DB) {
+    try { rows = TOC_DB.list(5000, 0).map(dbTrack).concat(TOC_CATALOG); }
+    catch (e) { console.error('[catalog] lista para validar áudio:', e.message); }
+  }
+  for (const row of rows) {
+    const src = String(row && row.src || '').trim();
+    if (!src) continue;
+    if (raw === src) return src;
+    try {
+      const a = new URL(raw, 'https://toc.local');
+      const b = new URL(src, 'https://toc.local');
+      if (a.pathname !== b.pathname || a.search !== b.search) continue;
+      if (src.startsWith('/') || a.origin === b.origin) return src;
+    } catch (e) {}
+  }
+  return '';
 }
 /* similaridade título+artista: o lookup de áudio NUNCA pode trocar a música
    (capa certa + áudio errado). Exige título parecido, senão devolve vazio. */
@@ -849,14 +918,19 @@ async function handleApi(req, res, url, p) {
     const out = await searchOwnCatalog(q, limit, offset);
     return json(res, { results: out, source: TOC_CATALOG_SOURCE, limit, offset }, 200, req);
   }
+  if (p === '/api/catalog/artwork') {
+    const title = (url.searchParams.get('title') || '').trim();
+    const artist = (url.searchParams.get('artist') || '').trim();
+    const album = (url.searchParams.get('album') || '').trim();
+    if (!title || !artist) return json(res, { url: '' }, 200, req);
+    return json(res, { url: await catalogArtwork(title, artist, album) }, 200, req);
+  }
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') || '').trim();
     if (!q) return json(res, { error: 'Query vazia' }, 400);
-    const withYt = url.searchParams.get('yt') !== '0';
-    const cacheKey = q + (withYt ? '|yt' : '|cat');
+    const cacheKey = q + '|catalog';
     const cached = searchCacheGet(cacheKey);
     if (cached) return json(res, { results: cached, cached: true }, 200, req);
-    /* Catálogo próprio (Supabase ou JSON local) */
     const catRows = await searchOwnCatalog(q, 20);
     const catHits = catRows.map(x => ({
       id: 'toc_' + x.id,
@@ -864,7 +938,7 @@ async function handleApi(req, res, url, p) {
       uploader: x.artist || '',
       duration: Number(x.duration) || 0,
       duration_str: x.duration ? secondsToTime(x.duration) : (x.duration_str || '--:--'),
-      thumbnail: x.cover || '/toc_slogan_5.png',
+      thumbnail: x.cover || '',
       url: x.src || '',
       original_url: x.src || '',
       source: 'catalog',
@@ -872,15 +946,8 @@ async function handleApi(req, res, url, p) {
       kind: 'catalog',
       is_preview: false
     }));
-    /* YouTube (Data API oficial se houver chave; Innertube como fallback) */
-    let youtube = [];
-    if (withYt) {
-      const cap = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve([]), ms || 7000))]);
-      try { youtube = await cap(searchYoutube(q, 10).catch(() => []), 7000); } catch (e) { youtube = []; }
-    }
-    const results = [...catHits, ...(youtube || [])];
-    searchCacheSet(cacheKey, results);
-    return json(res, { results }, 200, req);
+    searchCacheSet(cacheKey, catHits);
+    return json(res, { results: catHits }, 200, req);
   }
   if (p === '/api/lyrics') {
     const track = (url.searchParams.get('track') || '').trim();

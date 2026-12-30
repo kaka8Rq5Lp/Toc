@@ -170,13 +170,16 @@ public class TocMediaPlugin extends Plugin {
 
         String title = call.getString("title", "TOC");
         String artist = call.getString("artist", "");
+        String cover = call.getString("cover", "");
         if (title == null) title = "TOC";
         if (artist == null) artist = "";
+        if (cover == null) cover = "";
 
         /* Só metadados: a reprodução é controlada por setPlaylist/resume/pause.
            Um sync de UI nunca pode pausar nem mudar a intenção do player. */
         MediaPlaybackService.lastTitle = title;
         MediaPlaybackService.lastArtist = artist;
+        MediaPlaybackService.playerArtworkUri = cover;
         call.resolve();
     }
 
