@@ -50,6 +50,17 @@ public class TocMediaPlugin extends Plugin {
 
     private interface ControllerAction { void run(MediaController controller); }
 
+    /* PluginCall.getLong é ESTRITO: só devolve valores que já sejam Long.
+       Os números vindos do JS chegam pela ponte como Integer/Double, por isso
+       getLong devolvia SEMPRE o default (0) — o seek fazia seekTo(0) e a
+       música recomeçava do zero. getDouble converte qualquer tipo numérico. */
+    private static long getLongSafe(PluginCall call, String key, long fallback) {
+        Double d = call.getDouble(key, null);
+        if (d != null) return d.longValue();
+        Long l = call.getLong(key, null);
+        return l != null ? l : fallback;
+    }
+
     private static void runOnMain(Runnable runnable) {
         if (Looper.myLooper() == Looper.getMainLooper()) runnable.run();
         else MAIN_EXECUTOR.execute(runnable);
@@ -194,7 +205,7 @@ public class TocMediaPlugin extends Plugin {
             return;
         }
         int startIndex = Math.max(0, call.getInt("startIndex", 0));
-        long positionMs = Math.max(0L, call.getLong("positionMs", 0L));
+        long positionMs = Math.max(0L, getLongSafe(call, "positionMs", 0L));
         boolean play = call.getBoolean("play", false);
         int repeatMode = Math.max(Player.REPEAT_MODE_OFF, Math.min(Player.REPEAT_MODE_ALL,
             call.getInt("repeatMode", Player.REPEAT_MODE_OFF)));
@@ -310,7 +321,7 @@ public class TocMediaPlugin extends Plugin {
         String artist = call.getString("artist", "");
         String cover = call.getString("cover", "");
         String mediaId = call.getString("mediaId", "");
-        long position = Math.max(0L, call.getLong("position", 0L));
+        long position = Math.max(0L, getLongSafe(call, "position", 0L));
         int repeatMode = Math.max(Player.REPEAT_MODE_OFF, Math.min(Player.REPEAT_MODE_ALL,
             call.getInt("repeatMode", Player.REPEAT_MODE_OFF)));
         boolean shuffle = call.getBoolean("shuffle", false);
@@ -405,7 +416,7 @@ public class TocMediaPlugin extends Plugin {
 
     @PluginMethod
     public void seek(PluginCall call) {
-        long position = Math.max(0L, call.getLong("position", 0L));
+        long position = Math.max(0L, getLongSafe(call, "position", 0L));
         MediaController current = mediaController;
         if (current != null) MAIN_EXECUTOR.execute(() -> {
             try { current.seekTo(position); } catch (Exception ignored) {}
