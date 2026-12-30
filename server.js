@@ -966,32 +966,10 @@ async function handleApi(req, res, url, p) {
   }
   if (p === '/api/stream') {
     const original = url.searchParams.get('url') || '';
-    const title = url.searchParams.get('title') || '';
-    const artist = url.searchParams.get('artist') || '';
-    const dur = Number(url.searchParams.get('dur') || 0);
-    const fresh = url.searchParams.get('fresh') === '1';
-    if (!original && !title) return json(res, { error: 'URL vazio' }, 400);
-    const ok = (streamUrl) => json(res, { url: original, stream_url: streamUrl, title, uploader: artist, duration: 0, duration_str: '--:--', thumbnail: '' });
-    /* CATÁLOGO PRÓPRIO: só toca o que está na biblioteca local. */
-    if (original && (isDirectLicensed(original) || isAudioUrl(original) ||
-        original.startsWith('/catalog/audio/') || original.startsWith('/audio/'))) return ok(original);
-    /* YouTube no APK: devolve um stream de áudio direto para o player do serviço Android;
-       o iframe oficial permanece apenas no caminho do browser. */
-    const isYt = /youtube\.com|youtu\.be/i.test(original);
-    if (isYt) {
-      const vid = ytIdFromUrl(original);
-      if (!vid) return ok('');
-      if (fresh) { try { ytStreamCache.delete(vid); } catch (e) {} }
-      let direct = '';
-      try { direct = await resolveYoutubeStream(vid); } catch (e) { direct = ''; }
-      if (!direct) {
-        const q = (title + ' ' + artist).trim();
-        if (q) { try { direct = await pickYoutubeByDuration(q, dur); } catch (e) { direct = ''; } }
-      }
-      return ok(direct || '');
-    }
-    /* URL desconhecida/sem ficheiro: não há fallback externo (nada de resultados aleatórios) */
-    return ok(/^https?:\/\//i.test(original) ? original : '');
+    if (!original) return json(res, { error: 'URL vazio' }, 400, req);
+    const source = await catalogAudioSource(original);
+    if (!source) return json(res, { error: 'Só são permitidos ficheiros do catálogo' }, 403, req);
+    return json(res, { url: source, stream_url: source }, 200, req);
   }
   if (p === '/api/proxy-audio') {
     const target = url.searchParams.get('url') || '';

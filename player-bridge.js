@@ -273,8 +273,7 @@
     nativeState.playing = !!st.playing;
     if (st.mediaId !== undefined) nativeState.mediaId = String(st.mediaId || '');
     if (currentAttempt && st.failed && !nativeState.failed) {
-      try { toast('Não foi possível reproduzir esta faixa no Android'); } catch (eT) {}
-      nativeState.active = false; /* terminal: tenta parar; um único aviso */
+      nativeState.active = false; /* terminal: para em silêncio, sem aviso */
     }
     nativeState.failed = !!st.failed;
     if (st.ready || st.playing || st.failed) nativePendingPos = -1;
@@ -554,10 +553,7 @@
         });
       } catch (eRes) {}
     }
-    return nativeSendPlaylist(Math.round(nativeState.position * 1000) || 0, true).catch(function (err) {
-      try { toast('Não foi possível iniciar áudio Android'); } catch (eT) {}
-      throw err;
-    });
+    return nativeSendPlaylist(Math.round(nativeState.position * 1000) || 0, true);
   }
   function restoreNativeSession(t, st, key) {
     if (!nativeAndroid) return;
@@ -2312,7 +2308,13 @@
       var imgs = document.querySelectorAll('#root img');
       for (var m = 0; m < imgs.length; m++) {
         var im = imgs[m];
+        if (!im) continue;
+        /* logótipos TOC nunca são capas de música (sidebar/header/empty-state) */
+        if (im.getAttribute('data-toc-logo') || im.getAttribute('data-toc-logo-mobile')) continue;
+        if (String(im.getAttribute('alt') || '').trim().toUpperCase() === 'TOC') continue;
         var cur = im.getAttribute('src') || '';
+        /* só repinta placeholders/avatares; capas já reais ficam como estão */
+        if (cur && cur.indexOf('toca_logo') === -1 && cur.indexOf('toc_slogan_5.png') === -1 && cur.indexOf('unsplash') === -1) continue;
         var card = im.closest ? im.closest('div[class*="cursor-pointer"]') : null;
         var scope = card ? card.textContent : ((im.parentElement && im.parentElement.parentElement) ? im.parentElement.parentElement.textContent : '');
         var n = norm(scope || '');
